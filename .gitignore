@@ -1,0 +1,55 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials/
+
+# Temporary files
+*.swp
+*.swo
+*.tmp
+*.bak
+
+# Local test/build artifacts
+coverage/
+storybook-static/
+playwright-report/
+test-results/
+.npmrc
+
+# Development backups
+backup/
+*-backup.*
+*.backup
+*-backup*
+*.backup*

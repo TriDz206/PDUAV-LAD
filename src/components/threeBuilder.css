@@ -1,0 +1,660 @@
+/* Circuit Builder 3D · Giai đoạn 2 */
+
+.cb3d-modebar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 18px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.cb3d-modebar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.cb3d-modebar-title small {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.cb3d-modebar .segmented-control {
+  margin-left: auto;
+}
+
+.cb3d-root {
+  gap: 12px;
+}
+
+.cb3d-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+}
+
+.cb3d-toolbar button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cb3d-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+}
+
+.cb3d-layout {
+  flex: 1;
+  min-height: 500px;
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr) 310px;
+  gap: 12px;
+}
+
+.cb3d-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cb3d-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cb3d-panel-head h3 {
+  font-size: 13px;
+}
+
+.cb3d-muted {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cb3d-hint {
+  margin: -4px 0 0;
+  line-height: 1.35;
+}
+
+.cb3d-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.cb3d-search input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.cb3d-library-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cb3d-group h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cb3d-part-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px;
+  margin-bottom: 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: grab;
+}
+
+.cb3d-part-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.cb3d-part-item:active {
+  cursor: grabbing;
+}
+
+.cb3d-part-disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.cb3d-part-thumb {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.cb3d-part-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cb3d-part-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cb3d-part-main strong {
+  font-size: 12px;
+}
+
+.cb3d-part-main .mono {
+  font-size: 10px;
+  color: #60a5fa;
+}
+
+.cb3d-part-main small {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.cb3d-viewport {
+  position: relative;
+  min-height: 500px;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: #0b121c;
+  cursor: grab;
+}
+
+.cb3d-viewport:active {
+  cursor: grabbing;
+}
+
+.cb3d-viewport canvas {
+  display: block;
+}
+
+.cb3d-viewport-tag {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 4px 7px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 4px;
+  background: rgba(11, 18, 28, 0.82);
+  color: #7dd3fc;
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  pointer-events: none;
+}
+
+.cb3d-empty-hint {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(17, 25, 36, 0.9);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.cb3d-pin-tooltip {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.cb3d-pin-tooltip strong {
+  font-size: 12px;
+}
+
+.cb3d-pin-tooltip span {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.cb3d-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.cb3d-check input {
+  accent-color: var(--accent);
+}
+
+.cb3d-wirebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-color: rgba(34, 211, 238, 0.22);
+}
+
+.cb3d-wirebar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cb3d-wirebar-title .cb3d-muted {
+  font-weight: 400;
+}
+
+.cb3d-wire-colors,
+.cb3d-wire-card-colors {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.cb3d-wire-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.35);
+  cursor: pointer;
+}
+
+.cb3d-wire-swatch:hover {
+  transform: scale(1.1);
+}
+
+.cb3d-wire-swatch.active {
+  border-color: #f8fafc;
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.45);
+}
+
+.cb3d-wire-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.cb3d-wire-status.pending {
+  border-color: rgba(34, 211, 238, 0.35);
+  color: #a5f3fc;
+}
+
+.cb3d-wire-status.selected {
+  border-color: rgba(168, 85, 247, 0.35);
+  color: #d8b4fe;
+}
+
+.cb3d-wire-status strong {
+  color: var(--text-primary);
+}
+
+.cb3d-wire-status button,
+.cb3d-wire-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+
+.cb3d-wire-status button:hover,
+.cb3d-wire-delete:hover {
+  background: var(--bg-hover);
+}
+
+.cb3d-wire-status .cb3d-danger {
+  color: var(--err);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.cb3d-wire-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  border-radius: 6px;
+  background: rgba(34, 211, 238, 0.04);
+}
+
+.cb3d-wire-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cb3d-wire-card-title .cb3d-muted {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.cb3d-wire-card .cb3d-kv strong {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cb3d-wire-delete {
+  justify-content: center;
+  color: var(--err);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.cb3d-inspector-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 26px 10px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.cb3d-inspector-empty p {
+  margin: 0;
+}
+
+.cb3d-inspector {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 3px;
+}
+
+.cb3d-inspector-image {
+  width: 100%;
+  height: 120px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.cb3d-inspector-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.cb3d-inspector h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.cb3d-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+
+.cb3d-kv span {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.cb3d-kv strong {
+  text-align: right;
+  font-weight: 600;
+}
+
+.cb3d-transform-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.cb3d-transform-grid span {
+  padding: 5px 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.cb3d-inspector-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.cb3d-inspector-actions button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.cb3d-inspector-actions button:hover {
+  background: var(--bg-hover);
+}
+
+.cb3d-inspector-actions .cb3d-danger {
+  color: var(--err);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.cb3d-pin-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.cb3d-pin-head strong {
+  font-size: 12px;
+}
+
+.cb3d-pin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cb3d-pin-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+}
+
+.cb3d-pin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.cb3d-pin-name {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cb3d-pin-name strong {
+  font-size: 11.5px;
+}
+
+.cb3d-pin-name small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.cb3d-pin-role {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.cb3d-pin-role small {
+  font-size: 9.5px;
+  color: var(--warn);
+}
+
+.cb3d-pin-note {
+  grid-column: 2 / -1;
+  font-size: 9.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.cb3d-model-note {
+  display: flex;
+  gap: 7px;
+  padding: 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.cb3d-model-note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+@media (max-width: 1240px) {
+  .cb3d-layout {
+    grid-template-columns: 230px minmax(0, 1fr);
+  }
+
+  .cb3d-panel:last-child {
+    grid-column: 1 / -1;
+    max-height: 340px;
+  }
+}
+
+@media (max-width: 860px) {
+  .cb3d-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .cb3d-panel:last-child {
+    grid-column: auto;
+  }
+
+  .cb3d-viewport,
+  .cb3d-layout {
+    min-height: 420px;
+  }
+
+  .cb3d-modebar-title small {
+    display: none;
+  }
+}
+
+.cb3d-part-placeholder {
+  border-style: dashed;
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+.cb3d-part-placeholder .cb3d-part-main small {
+  color: #93c5fd;
+}
