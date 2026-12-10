@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { AlertTriangle, Camera, ImageOff, RotateCcw } from 'lucide-react'
+import { Camera, ImageOff, RotateCcw } from 'lucide-react'
 import { getLcd2004Lines } from '../engine/simulation'
 import {
   buildSceneObjects,
@@ -10,6 +10,7 @@ import {
   type View3DMode,
 } from '../engine/threeModels'
 import type { SimulationState } from '../types/lab'
+import { assetUrl } from '../utils/assetUrl'
 
 interface ThreeDViewProps {
   sim: SimulationState
@@ -23,30 +24,30 @@ const REFERENCE_IMAGES: Record<
 > = {
   stack_esp32_b03: {
     title: 'Cụm Vietduino ESP32 + MKE-B03',
-    front: '/hardware/mke-b03/real-assembly-esp32.jpg',
-    back: '/hardware/esp32/real-back.jpg',
-    assembly: '/hardware/mke-b03/render-both.jpg',
+    front: assetUrl('hardware/mke-b03/real-assembly-esp32.jpg'),
+    back: assetUrl('hardware/esp32/real-back.jpg'),
+    assembly: assetUrl('hardware/mke-b03/render-both.jpg'),
     note: 'Cụm lắp ráp chồng 2 tầng chuẩn Arduino form factor, JP1 cắm 5V.',
   },
   vietduino_esp32: {
     title: 'Vietduino ESP32 (ESP-WROOM-32E)',
-    front: '/hardware/esp32/real-front.jpg',
-    back: '/hardware/esp32/real-back.jpg',
-    assembly: '/hardware/esp32/render-both.jpg',
+    front: assetUrl('hardware/esp32/real-front.jpg'),
+    back: assetUrl('hardware/esp32/real-back.jpg'),
+    assembly: assetUrl('hardware/esp32/render-both.jpg'),
     note: 'IO mức 3.3V, SDA=IO21, SCL=IO22, A0=IO35, A1=IO34.',
   },
   mke_b03: {
     title: 'MKE-B03 Vietduino IO Shield',
-    front: '/hardware/mke-b03/real-front.jpg',
-    back: '/hardware/mke-b03/real-back.jpg',
-    assembly: '/hardware/mke-b03/render-both.jpg',
+    front: assetUrl('hardware/mke-b03/real-front.jpg'),
+    back: assetUrl('hardware/mke-b03/real-back.jpg'),
+    assembly: assetUrl('hardware/mke-b03/render-both.jpg'),
     note: 'Cột ES: A0=35, A1=34, D2=16, D3=17, 5× I2C, jumper JP1.',
   },
   bh1750: {
     title: 'Cảm biến BH1750 (GY-302)',
-    front: '/hardware/bh1750/real-front.jpg',
-    back: '/hardware/bh1750/real-back.jpg',
-    note: 'I2C 0x23 (ADDR=GND) / 0x5C (ADDR=3V3). Chưa có ảnh góc nghiêng.',
+    front: assetUrl('hardware/bh1750/real-front.jpg'),
+    back: assetUrl('hardware/bh1750/real-back.jpg'),
+    note: 'I2C 0x23 (ADDR=GND) / 0x5C (ADDR=3V3).',
   },
   mke_s02: {
     title: 'Cảm biến quang trở MKE-S02',
@@ -54,37 +55,37 @@ const REFERENCE_IMAGES: Record<
   },
   mke_m09: {
     title: 'RTC DS1307 MKE-M09',
-    front: '/hardware/mke-m09/real-front.jpg',
-    back: '/hardware/mke-m09/real-back.jpg',
-    assembly: '/hardware/mke-m09/render-angle.jpg',
+    front: assetUrl('hardware/mke-m09/real-front.jpg'),
+    back: assetUrl('hardware/mke-m09/real-back.jpg'),
+    assembly: assetUrl('hardware/mke-m09/render-angle.jpg'),
     note: 'Pin CR2032 mặt sau, I2C 0x68, nguồn 5VDC.',
   },
   lcd2004: {
     title: 'LCD 2004A + I2C PCF8574T',
-    front: '/hardware/lcd2004/real-front.jpg',
-    back: '/hardware/lcd2004/real-back.jpg',
-    assembly: '/hardware/lcd2004-i2c/real-front.jpg',
+    front: assetUrl('hardware/lcd2004/real-front.jpg'),
+    back: assetUrl('hardware/lcd2004/real-back.jpg'),
+    assembly: assetUrl('hardware/lcd2004-i2c/real-front.jpg'),
     note: 'Màn 2004A-V3.0 ghép module PCF8574T (0x27/0x3F).',
   },
   keypad4x4: {
     title: 'Keypad 4×4 Phím Cứng',
-    front: '/hardware/keypad4x4/real-front.jpg',
-    back: '/hardware/keypad4x4/real-back.jpg',
-    assembly: '/hardware/keypad4x4/pinout.jpg',
+    front: assetUrl('hardware/keypad4x4/real-front.jpg'),
+    back: assetUrl('hardware/keypad4x4/real-back.jpg'),
+    assembly: assetUrl('hardware/keypad4x4/pinout.jpg'),
     note: 'Thứ tự 8 chân từ trái sang phải: R1..R4, C1..C4.',
   },
   mke_m01: {
     title: 'LED MKE-M01 (10mm)',
-    front: '/hardware/mke-m01/real-front.jpg',
-    back: '/hardware/mke-m01/real-back.jpg',
-    assembly: '/hardware/mke-m01/render-angle.jpg',
+    front: assetUrl('hardware/mke-m01/real-front.jpg'),
+    back: assetUrl('hardware/mke-m01/real-back.jpg'),
+    assembly: assetUrl('hardware/mke-m01/render-angle.jpg'),
     note: 'LED 5VDC điều khiển mức TTL 3.3V/5V (S, +, -).',
   },
   mke_m05: {
     title: 'Relay MKE-M05 (10A 250VAC)',
-    front: '/hardware/mke-m05/real-front.jpg',
-    back: '/hardware/mke-m05/real-back.jpg',
-    assembly: '/hardware/mke-m05/render-front.jpg',
+    front: assetUrl('hardware/mke-m05/real-front.jpg'),
+    back: assetUrl('hardware/mke-m05/real-back.jpg'),
+    assembly: assetUrl('hardware/mke-m05/render-front.jpg'),
     note: 'Relay Songle SRD-05VDC-SL-C, domino NC / COM / NO.',
   },
 }
@@ -100,11 +101,11 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
   const dirtyRef = useRef(true)
 
   const orbitRef = useRef({
-    theta: 0.72,
-    phi: 0.95,
-    radius: 13.5,
+    theta: 0.62,
+    phi: 0.84,
+    radius: 13.8,
     targetX: 0,
-    targetY: 0.5,
+    targetY: 0.35,
     targetZ: 0,
     dragging: false,
     panning: false,
@@ -112,8 +113,8 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
     lastY: 0,
   })
 
-  const [mode, setMode] = useState<View3DMode>('assembly')
-  const [componentTarget, setComponentTarget] = useState<ComponentTarget>('stack_esp32_b03')
+  const [mode, setMode] = useState<View3DMode>('pcb')
+  const [componentTarget, setComponentTarget] = useState<ComponentTarget>('vietduino_esp32')
   const [explodeFactor, setExplodeFactor] = useState(0.55)
   const [preset, setPreset] = useState<CameraPreset>('iso')
   const [refAngle, setRefAngle] = useState<'front' | 'back' | 'assembly'>('front')
@@ -285,12 +286,18 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
     }
 
     scene.background = new THREE.Color(
-      mode === 'render' ? '#161f2c' : mode === 'pcb' ? '#070c14' : '#0b121c',
+      mode === 'render' ? '#1c2432' : mode === 'pcb' ? '#2c313c' : '#1b2230',
     )
-    if (gridRef.current) gridRef.current.visible = mode !== 'render'
+    if (gridRef.current) gridRef.current.visible = mode !== 'render' && mode !== 'pcb'
     if (baseRef.current) baseRef.current.visible = mode === 'render'
 
-    dynamicRefs.current = buildSceneObjects(scene, mode, componentTarget, sim.hardwareProfile)
+    dynamicRefs.current = buildSceneObjects(
+      scene,
+      mode,
+      componentTarget,
+      sim.hardwareProfile,
+      markDirty,
+    )
     markDirty()
   }, [mode, componentTarget, sim.hardwareProfile, markDirty])
 
@@ -383,52 +390,31 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
   }
 
   const activeRef = REFERENCE_IMAGES[componentTarget]
+  const availableRefTabs: Array<{ id: 'front' | 'back' | 'assembly'; label: string }> = [
+    ...(activeRef.front ? [{ id: 'front' as const, label: 'Mặt trước' }] : []),
+    ...(activeRef.back ? [{ id: 'back' as const, label: 'Mặt sau' }] : []),
+    ...(activeRef.assembly ? [{ id: 'assembly' as const, label: 'Lắp ráp / Render' }] : []),
+  ]
+  const effectiveRefAngle = availableRefTabs.some((t) => t.id === refAngle)
+    ? refAngle
+    : (availableRefTabs[0]?.id ?? 'front')
   const refUrl =
-    refAngle === 'front'
+    effectiveRefAngle === 'front'
       ? activeRef.front
-      : refAngle === 'back'
+      : effectiveRefAngle === 'back'
         ? activeRef.back
         : activeRef.assembly
 
   return (
     <div className="workspace-scroll">
-      <div className="view-header-bar">
-        <div>
-          <div className="title-with-badge">
-            <h2>Thiết Kế & Trực Quan Hóa 3D (WebGL)</h2>
-            <span className="warn-badge">REFERENCE-BASED MODEL · NOT VERIFIED CAD</span>
-          </div>
-          <p className="view-subtitle">
-            Kéo chuột trái để xoay · Shift + kéo (hoặc chuột phải) để di chuyển · Cuộn chuột để Zoom · Cập nhật trạng thái LED/Relay/LCD trực tiếp theo mô phỏng.
-          </p>
-        </div>
-
-        <div className="control-cluster">
-          <button className="btn-secondary" onClick={handleSnapshot}>
-            <Camera size={14} /> Chụp ảnh 3D
-          </button>
-          <button className="btn-secondary" onClick={() => applyPreset('iso')}>
-            <RotateCcw size={14} /> Reset góc nhìn
-          </button>
-        </div>
-      </div>
-
-      <div className="warning-banner">
-        <AlertTriangle size={15} />
-        <span>
-          <strong>REFERENCE-BASED MODEL / NOT VERIFIED CAD:</strong> Mô hình 3D dựng trực quan theo cụm Vietduino ESP32 + MKE-B03 và các module tham chiếu từ ảnh thực tế; không dùng thay thế bản vẽ CAD kích thước chế tạo.
-        </span>
-      </div>
-
       <div className="three-toolbar eng-panel">
         <div className="segmented-control">
           {(
             [
-              { id: 'assembly', label: 'Assembly View' },
-              { id: 'component', label: 'Component 3D' },
-              { id: 'pcb', label: 'PCB Visualization' },
-              { id: 'render', label: 'Product Rendering' },
-              { id: 'exploded', label: 'Exploded View' },
+              { id: 'pcb', label: 'PCB 3D (Altium)' },
+              { id: 'component', label: 'Ảnh thật → 3D' },
+              { id: 'exploded', label: 'Tách lớp' },
+              { id: 'render', label: 'Studio' },
             ] as const
           ).map((m) => (
             <button
@@ -447,11 +433,11 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
         <div className="segmented-control">
           {(
             [
-              { id: 'iso', label: 'Góc nghiêng' },
-              { id: 'top', label: 'Trên xuống' },
-              { id: 'front', label: 'Mặt trước' },
-              { id: 'back', label: 'Mặt sau' },
-              { id: 'side', label: 'Cạnh bên' },
+              { id: 'iso', label: 'Nghiêng' },
+              { id: 'top', label: 'Trên' },
+              { id: 'front', label: 'Trước' },
+              { id: 'back', label: 'Sau' },
+              { id: 'side', label: 'Cạnh' },
             ] as const
           ).map((p) => (
             <button key={p.id} className={preset === p.id ? 'active' : ''} onClick={() => applyPreset(p.id)}>
@@ -469,7 +455,6 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
           <option value="vietduino_esp32">Vietduino ESP32</option>
           <option value="mke_b03">MKE-B03 IO Shield</option>
           <option value="bh1750">Cảm biến BH1750 (GY-302)</option>
-          <option value="mke_s02">Cảm biến LDR MKE-S02</option>
           <option value="mke_m09">RTC DS1307 MKE-M09</option>
           <option value="lcd2004">LCD 2004A + I2C</option>
           <option value="keypad4x4">Keypad 4×4</option>
@@ -479,7 +464,7 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
 
         {mode === 'exploded' && (
           <label className="inline-slider">
-            Độ tách lớp: <strong>{Math.round(explodeFactor * 100)}%</strong>
+            Tách lớp: <strong>{Math.round(explodeFactor * 100)}%</strong>
             <input
               type="range"
               min={0}
@@ -490,6 +475,15 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
             />
           </label>
         )}
+
+        <div className="control-cluster" style={{ marginLeft: 'auto' }}>
+          <button className="btn-secondary" onClick={handleSnapshot} title="Chụp ảnh màn hình 3D">
+            <Camera size={14} /> Chụp
+          </button>
+          <button className="btn-secondary" onClick={() => applyPreset('iso')} title="Đưa camera về góc nghiêng mặc định">
+            <RotateCcw size={14} /> Reset
+          </button>
+        </div>
       </div>
 
       <div className="three-workspace-split">
@@ -508,15 +502,15 @@ export function ThreeDView({ sim }: ThreeDViewProps) {
           <h4>Ảnh Tham Chiếu Thực Tế</h4>
           <strong className="ref-title">{activeRef.title}</strong>
           <div className="photo-tab-bar">
-            <button className={refAngle === 'front' ? 'active' : ''} onClick={() => setRefAngle('front')}>
-              Mặt trước
-            </button>
-            <button className={refAngle === 'back' ? 'active' : ''} onClick={() => setRefAngle('back')}>
-              Mặt sau
-            </button>
-            <button className={refAngle === 'assembly' ? 'active' : ''} onClick={() => setRefAngle('assembly')}>
-              Lắp ráp / Render
-            </button>
+            {availableRefTabs.map((tab) => (
+              <button
+                key={tab.id}
+                className={effectiveRefAngle === tab.id ? 'active' : ''}
+                onClick={() => setRefAngle(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
           <div className="ref-photo-box">
             {refUrl ? (

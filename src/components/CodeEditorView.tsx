@@ -201,9 +201,6 @@ export function CodeEditorView({
             <h4>Kiểm tra Code ESP32</h4>
             <span className="muted-sub">{checkedAt || 'Tự động'}</span>
           </div>
-          <p className="muted-sub">
-            Kiểm tra cú pháp cơ bản và tương thích pinout thực tế Vietduino ESP32 / MKE-B03 (tránh IO34/35 OUTPUT, tránh GPIO 6–11 Flash).
-          </p>
           <div className="erc-list">
             {diagnostics.map((d, idx) => (
               <div key={idx} className={`erc-item erc-${d.severity}`}>

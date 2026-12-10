@@ -1,5 +1,6 @@
 export type WorkspaceTab =
   | 'dashboard'
+  | 'iot'
   | 'simulation'
   | 'twin'
   | 'library'
@@ -9,6 +10,7 @@ export type WorkspaceTab =
   | 'charts'
   | 'calculator'
   | 'assistant'
+  | 'ai_office'
   | 'reports'
 
 export type ThemeMode = 'dark' | 'light'
@@ -137,12 +139,27 @@ export interface WireEndpoint {
   x: number
   y: number
   partId?: number
+  /** Chân linh kiện trong catalog (part type khác breadboard). */
   pinId?: string
   pinLabel?: string
+  /**
+   * Lỗ breadboard có danh tính ổn định, ví dụ `hole:col:1:row:1` hoặc
+   * `hole:rail:top-pos:4`. Tùy chọn để project cũ vẫn mở được.
+   */
+  holeId?: string
+}
+
+/**
+ * Điểm bẻ hướng của dây trên sơ đồ 2D. Tọa độ tuyệt đối trong canvas.
+ * Không bắt buộc: dây cũ chỉ có a/b vẫn được định tuyến vuông góc tự động.
+ */
+export interface WireBend {
+  x: number
+  y: number
 }
 
 /** Kiểu hiển thị của dây trong Builder 3D. Giá trị cũ không khai báo vẫn dùng curve3d. */
-export type WireDisplayStyle = 'curve3d'
+export type WireDisplayStyle = 'curve3d' | 'orthogonal3d' | 'flat3d'
 
 /** Trạng thái kết nối logic; chỉ dùng để ghi chú, không thay thế ERC. */
 export type WireConnectionStatus = 'connected'
@@ -152,8 +169,12 @@ export interface Wire {
   color?: string
   a: WireEndpoint
   b: WireEndpoint
+  /** Các điểm bẻ hướng tùy chọn; vắng mặt = định tuyến tự động. */
+  bends?: WireBend[]
   /** Bổ sung cho Builder 3D, có giá trị mặc định khi đọc project cũ. */
   style?: WireDisplayStyle
+  /** Chiều cao vòm dây 3D tùy chỉnh (unit). */
+  archHeight?: number
   status?: WireConnectionStatus
 }
 
@@ -171,6 +192,7 @@ export type ErcRuleId =
   | 'ERC-008'
   | 'ERC-009'
   | 'ERC-010'
+  | 'ERC-011'
 
 /**
  * Một kết quả ERC độc lập với UI.
@@ -229,7 +251,7 @@ export interface LampUnit {
 
 export interface SimulationState {
   running: boolean
-  simTag: 'SIMULATION'
+  simTag: 'SIMULATION' | 'LIVE HARDWARE'
   speedMultiplier: number
   /** Simulated RTC date/time in minutes/seconds */
   year: number
@@ -270,7 +292,12 @@ export interface SimulationState {
   keypadBuffer: string
   editTarget: 'NONE' | 'Z1_START' | 'Z1_END' | 'Z2_START' | 'Z2_END' | 'LUX_TH'
   rtcBackupOk: boolean
-  esp32Status: 'ONLINE [SIM]' | 'PAUSED [SIM]' | 'ERROR [SIM]'
+  esp32Status:
+    | 'ONLINE [SIM]'
+    | 'PAUSED [SIM]'
+    | 'ERROR [SIM]'
+    | 'ONLINE [LIVE WI-FI]'
+    | 'RECONNECTING [WI-FI]'
 }
 
 export interface TelemetryPoint {

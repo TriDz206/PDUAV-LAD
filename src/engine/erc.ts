@@ -1,4 +1,10 @@
 import { findComponentByType } from '../data/hardwareCatalog'
+import {
+  breadboardHoleNodeForHole,
+  getBreadboardHoles,
+  resolveBreadboardHole,
+  type BreadboardHole,
+} from './breadboard'
 import type {
   ErcIssue,
   ErcRuleId,
@@ -61,6 +67,7 @@ const RULE_IDS = {
   led: 'ERC-008',
   voltage: 'ERC-009',
   output: 'ERC-010',
+  breadboard: 'ERC-011',
 } as const satisfies Record<string, ErcRuleId>
 
 const SEVERITY_RANK: Record<ErcSeverity, number> = {
@@ -108,6 +115,7 @@ const SUPPLY_REQUIREMENTS: Record<
   mke_m01: { accepts: ['5V'], note: 'MKE-M01 ghi nguồn 5VDC trong catalog.' },
   mke_m05: { accepts: ['5V'], note: 'Cuộn hút MKE-M05 ghi 5VDC trong catalog.' },
   bh1750: { accepts: ['3.3V', '5V'], note: 'BH1750 hỗ trợ 3.0–5V theo catalog.' },
+  dht22: { accepts: ['3.3V', '5V'], note: 'DHT22 hỗ trợ 3.3V–5V theo catalog.' },
 }
 
 /* -------------------------------------------------------------------------- */
@@ -130,6 +138,7 @@ type EndpointProblem =
   | 'part-unknown'
   | 'pin-missing'
   | 'pin-ref-missing'
+  | 'breadboard-hole-missing'
 
 interface ResolvedEndpoint {
   node: string
@@ -140,6 +149,8 @@ interface ResolvedEndpoint {
   partName?: string
   label?: string
   problem?: EndpointProblem
+  breadboardGroup?: string
+  breadboardHoleId?: string
 }
 
 interface NetInfo {
@@ -251,6 +262,18 @@ export function runCircuitErc(
     pinsByPart.set(part.id, resolved)
   }
 
+  /*
+   * Legacy coordinate-only wires (trước khi có holeId) vẫn được đối chiếu với
+   * lỗ breadboard gần nhất. Đây là dữ liệu chỉ đọc; không tự sửa project.
+   */
+  const allBreadboardHoles: Array<{ part: PlacedPart; hole: BreadboardHole }> = []
+  for (const part of parts) {
+    if (part.type !== 'breadboard') continue
+    for (const hole of getBreadboardHoles(part)) {
+      allBreadboardHoles.push({ part, hole })
+    }
+  }
+
   const resolveEndpoint = (endpoint: WireEndpoint): ResolvedEndpoint => {
     const coordNode = endpointCoordNode(endpoint.x, endpoint.y)
 
@@ -280,7 +303,39 @@ export function runCircuitErc(
         }
       }
 
-      /* Breadboard / parts without catalog pins: coordinate junction. */
+      /* Breadboard: lỗ có danh tính ổn định và nhóm điện thật. */
+      if (part.type === 'breadboard') {
+        const hole = resolveBreadboardHole(
+          part,
+          endpoint.holeId,
+          endpoint.pinLabel,
+          endpoint.x,
+          endpoint.y,
+        )
+        if (hole) {
+          return {
+            node: breadboardHoleNodeForHole(part.id, hole),
+            x: hole.x,
+            y: hole.y,
+            partId: part.id,
+            partName: part.name,
+            label: hole.label,
+            breadboardGroup: hole.group,
+            breadboardHoleId: hole.id,
+          }
+        }
+        return {
+          node: coordNode,
+          x: endpoint.x,
+          y: endpoint.y,
+          partId: part.id,
+          partName: part.name,
+          label: endpoint.pinLabel,
+          problem: 'breadboard-hole-missing',
+        }
+      }
+
+      /* Parts without catalog pins: coordinate junction. */
       if (def.pins.length === 0) {
         return {
           node: coordNode,
@@ -335,6 +390,28 @@ export function runCircuitErc(
         partId: nearest.part.id,
         partName: nearest.part.name,
         label: nearest.pin.label,
+      }
+    }
+
+    let nearestHole: { part: PlacedPart; hole: BreadboardHole } | undefined
+    let nearestHoleDistance = Number.POSITIVE_INFINITY
+    for (const item of allBreadboardHoles) {
+      const distance = Math.hypot(item.hole.x - endpoint.x, item.hole.y - endpoint.y)
+      if (distance <= 10 && distance < nearestHoleDistance) {
+        nearestHole = item
+        nearestHoleDistance = distance
+      }
+    }
+    if (nearestHole) {
+      return {
+        node: breadboardHoleNodeForHole(nearestHole.part.id, nearestHole.hole),
+        x: nearestHole.hole.x,
+        y: nearestHole.hole.y,
+        partId: nearestHole.part.id,
+        partName: nearestHole.part.name,
+        label: nearestHole.hole.label,
+        breadboardGroup: nearestHole.hole.group,
+        breadboardHoleId: nearestHole.hole.id,
       }
     }
 
@@ -440,6 +517,25 @@ export function runCircuitErc(
           partId: endpoint.partId,
           partName: endpoint.partName,
           resolved: false,
+        })
+      } else if (endpoint.problem === 'breadboard-hole-missing') {
+        add({
+          id: `ERC-011:hole-missing:${wire.id}:${side}`,
+          ruleId: RULE_IDS.breadboard,
+          severity: 'info',
+          title: `Chưa xác minh được lỗ breadboard của dây #${wire.id}`,
+          detail: `Đầu dây ${side.toUpperCase()} trỏ tới breadboard nhưng không khớp lỗ/hàng nào trong model MB-102.`,
+          cause: 'Dữ liệu cũ chỉ có tọa độ hoặc nhãn lỗ không hợp lệ.',
+          suggestedChecks: [
+            'Nối lại dây vào một lỗ breadboard có nhãn.',
+            'Hoặc kiểm tra file project có bị sửa tay không.',
+          ],
+          wireId: wire.id,
+          partId: endpoint.partId,
+          partName: endpoint.partName,
+          pinLabel: endpoint.label,
+          resolved: false,
+          undetermined: true,
         })
       } else if (!endpoint.pin && endpoint.partId === undefined) {
         const degree = nodeDegree.get(endpoint.node) ?? 0
@@ -569,6 +665,48 @@ export function runCircuitErc(
   const netByPinNode = new Map<string, NetInfo>()
   for (const net of nets) {
     for (const pin of net.pins) netByPinNode.set(pin.node, net)
+  }
+
+  /* ------------------------------ ERC-011 -------------------------------- */
+
+  const netBreadboardGroups = new Map<string, Set<string>>()
+  const netBreadboardPart = new Map<string, PlacedPart>()
+  for (const item of resolvedWires) {
+    const root = findRoot(item.a.node)
+    const groups = netBreadboardGroups.get(root) ?? new Set<string>()
+    for (const endpoint of [item.a, item.b]) {
+      if (!endpoint.breadboardGroup) continue
+      groups.add(endpoint.breadboardGroup)
+      if (endpoint.partId !== undefined) {
+        const part = partById.get(endpoint.partId)
+        if (part) netBreadboardPart.set(root, part)
+      }
+    }
+    netBreadboardGroups.set(root, groups)
+  }
+
+  for (const [root, groups] of netBreadboardGroups.entries()) {
+    const positive = Array.from(groups).find((group) => group.startsWith('rail:') && group.endsWith('pos'))
+    const negative = Array.from(groups).find((group) => group.startsWith('rail:') && group.endsWith('neg'))
+    if (positive && negative) {
+      const part = netBreadboardPart.get(root)
+      add({
+        id: `ERC-011:rail-short:${root}`,
+        ruleId: RULE_IDS.breadboard,
+        severity: 'error',
+        title: 'Chập rail + và rail − trên breadboard',
+        detail: `Net hiện tại nối chung ${positive} và ${negative}.`,
+        cause: 'Dây hoặc jumper đang nối trực tiếp hai rail nguồn đối cực của breadboard.',
+        suggestedChecks: [
+          'Tháo jumper giữa rail + và rail −.',
+          'Kiểm tra lại các dây nguồn cắm vào breadboard.',
+          'Đo liên tục (continuity) giữa hai rail trước khi cấp nguồn.',
+        ],
+        partId: part?.id,
+        partName: part?.name,
+        resolved: false,
+      })
+    }
   }
 
   /* ------------------------------ ERC-003 -------------------------------- */
@@ -1404,12 +1542,26 @@ export function runCircuitErc(
       (pin) => pin.pin.voltage === '220VAC' || pin.pin.role.startsWith('AC_'),
     )
     if (acPins.length > 0) {
-      const nonAcPins = net.pins.filter(
-        (pin) =>
-          !acPins.includes(pin) &&
-          !AC_SAFE_TYPES.has(pin.part.type) &&
-          !pin.pin.role.startsWith('AC_'),
-      )
+      // Tiếp điểm khô COM/NO/NC của relay MKE-M05 có thể đóng/ngắt tải 5V DC (như module LED 5V)
+      // miễn là không nối chung với chân GPIO/I2C/ADC/3.3V/GND logic.
+      const isSafe5vRelayLoadNet =
+        acPins.every((pin) => pin.part.type === 'mke_m05') &&
+        net.pins.every(
+          (pin) =>
+            acPins.includes(pin) ||
+            AC_SAFE_TYPES.has(pin.part.type) ||
+            pin.pin.role === 'VCC_5V' ||
+            (pin.part.type === 'mke_m01' && (pin.pin.id === 'vcc' || pin.pin.id === 'sig')),
+        )
+
+      const nonAcPins = isSafe5vRelayLoadNet
+        ? []
+        : net.pins.filter(
+            (pin) =>
+              !acPins.includes(pin) &&
+              !AC_SAFE_TYPES.has(pin.part.type) &&
+              !pin.pin.role.startsWith('AC_'),
+          )
       if (nonAcPins.length > 0) {
         add({
           id: `ERC-009:ac-isolation:${net.root}`,
@@ -1627,7 +1779,7 @@ export function runCircuitErc(
       severity: 'info',
       title: 'Không phát hiện lỗi hoặc cảnh báo',
       detail:
-        'Các quy tắc ERC-001…ERC-010 đã chạy trên topology hiện tại. Các mục "chưa thể xác minh" (nếu có) cần kiểm tra thực tế.',
+        'Các quy tắc ERC-001…ERC-011 đã chạy trên topology hiện tại. Các mục "chưa thể xác minh" (nếu có) cần kiểm tra thực tế.',
       cause: 'Không có vi phạm topology nào được phát hiện từ dữ liệu hiện có.',
       suggestedChecks: [
         'Vẫn nên đo điện áp/dòng thực tế trước khi cấp nguồn.',
@@ -1654,12 +1806,18 @@ export function buildPresetChrysanthemumCircuit(
   catalog: HardwareComponent[],
   profile: HardwareProfile,
 ): { parts: PlacedPart[]; wires: Wire[] } {
-  const mkPart = (id: number, type: string, x: number, y: number): PlacedPart => {
+  const mkPart = (
+    id: number,
+    type: string,
+    x: number,
+    y: number,
+    customName?: string,
+  ): PlacedPart => {
     const def = findComponentByType(catalog, type)
     return {
       id,
       type,
-      name: def?.name || type,
+      name: customName || def?.name || type,
       model: def?.model,
       x,
       y,
@@ -1668,22 +1826,34 @@ export function buildPresetChrysanthemumCircuit(
     }
   }
 
-  const shield = mkPart(1001, 'mke_b03', 380, 210)
-  const esp32 = mkPart(1002, 'vietduino_esp32', 110, 210)
-  const rtc = mkPart(1003, 'mke_m09', 150, 35)
-  const lcd = mkPart(1004, 'lcd2004_i2c', 360, 25)
-  const keypad = mkPart(1005, 'keypad4x4', 660, 35)
+  // Sơ đồ nối dây hoàn thiện thực tế:
+  // ESP32 + LCD2004 (0x27) + RTC (0x68) + 2×BH1750 (0x23/0x5C) + Relay 5V (IO18) + 2×LED 5V + Keypad 4×4
+  const esp32 = mkPart(1001, 'vietduino_esp32', 110, 235, 'Vietduino ESP32')
+  const lcd = mkPart(1002, 'lcd2004_i2c', 90, 25, 'LCD2004 I2C (0x27)')
+  const rtc = mkPart(1003, 'mke_m09', 360, 30, 'RTC DS1307/3231 (0x68)')
+  const keypad = mkPart(1004, 'keypad4x4', 600, 25, 'Bàn phím 4×4')
 
   const sensorType = profile === 'mkes02_led' ? 'mke_s02' : 'bh1750'
-  const sensor1 = mkPart(1006, sensorType, 140, 440)
-  const sensor2 = mkPart(1007, sensorType, 300, 440)
+  const sensor1 = mkPart(
+    1005,
+    sensorType,
+    90,
+    465,
+    sensorType === 'bh1750' ? 'BH1750 #1 (0x23)' : 'MKE-S02 LDR #1',
+  )
+  const sensor2 = mkPart(
+    1006,
+    sensorType,
+    300,
+    465,
+    sensorType === 'bh1750' ? 'BH1750 #2 (0x5C)' : 'MKE-S02 LDR #2',
+  )
 
-  const out1Type = profile === 'mkes02_led' ? 'mke_m01' : 'mke_m05'
-  const out2Type = profile === 'hybrid' ? 'mke_m01' : out1Type
-  const out1 = mkPart(1008, out1Type, 660, 240)
-  const out2 = mkPart(1009, out2Type, 660, 380)
+  const relay = mkPart(1007, 'mke_m05', 450, 255, 'Module Relay 5V (IO18)')
+  const led1 = mkPart(1008, 'mke_m01', 690, 220, 'Module LED 5V #1')
+  const led2 = mkPart(1009, 'mke_m01', 690, 385, 'Module LED 5V #2')
 
-  const parts = [esp32, shield, rtc, lcd, keypad, sensor1, sensor2, out1, out2]
+  const parts = [esp32, lcd, rtc, keypad, sensor1, sensor2, relay, led1, led2]
 
   const wires: Wire[] = []
   let wid = 2001
@@ -1709,59 +1879,63 @@ export function buildPresetChrysanthemumCircuit(
     })
   }
 
-  // Power & I2C backbone between ESP32 & MKE-B03
-  connect(esp32, '5v', shield, 'ex5v', '#e5484d')
-  connect(esp32, 'gnd', shield, 'gnd', '#4b5563')
-  connect(esp32, 'sda', shield, 'sda', '#eab308')
-  connect(esp32, 'scl', shield, 'scl', '#22c55e')
+  // 1. LCD2004 I2C (0x27) -> 5V, GND, SDA(21), SCL(22)
+  connect(lcd, 'vcc', esp32, '5v', '#e5484d')
+  connect(lcd, 'gnd', esp32, 'gnd', '#4b5563')
+  connect(lcd, 'sda', esp32, 'sda', '#eab308')
+  connect(lcd, 'scl', esp32, 'scl', '#22c55e')
 
-  // RTC MKE-M09 -> Shield I2C + 5V + GND
-  connect(rtc, 'gnd', shield, 'gnd', '#4b5563')
-  connect(rtc, '5v', shield, 'ex5v', '#e5484d')
-  connect(rtc, 'sda', shield, 'sda', '#eab308')
-  connect(rtc, 'scl', shield, 'scl', '#22c55e')
+  // 2. RTC DS1307/DS3231 (0x68) -> 5V, GND, SDA(21), SCL(22)
+  connect(rtc, '5v', esp32, '5v', '#e5484d')
+  connect(rtc, 'gnd', esp32, 'gnd', '#4b5563')
+  connect(rtc, 'sda', esp32, 'sda', '#eab308')
+  connect(rtc, 'scl', esp32, 'scl', '#22c55e')
 
-  // LCD2004 I2C -> Shield I2C + 5V + GND
-  connect(lcd, 'gnd', shield, 'gnd', '#4b5563')
-  connect(lcd, 'vcc', shield, 'ex5v', '#e5484d')
-  connect(lcd, 'sda', shield, 'sda', '#eab308')
-  connect(lcd, 'scl', shield, 'scl', '#22c55e')
-
-  // Sensors
+  // 3. 2× Cảm biến ánh sáng BH1750 (0x23 & 0x5C, 3.3V, chung bus I2C)
   if (sensorType === 'bh1750') {
-    connect(sensor1, 'vcc', shield, '3v3', '#f97316')
-    connect(sensor1, 'gnd', shield, 'gnd', '#4b5563')
-    connect(sensor1, 'sda', shield, 'sda', '#eab308')
-    connect(sensor1, 'scl', shield, 'scl', '#22c55e')
-    connect(sensor1, 'addr', shield, 'gnd', '#64748b')
+    connect(sensor1, 'vcc', esp32, '3v3', '#f97316')
+    connect(sensor1, 'gnd', esp32, 'gnd', '#4b5563')
+    connect(sensor1, 'sda', esp32, 'sda', '#eab308')
+    connect(sensor1, 'scl', esp32, 'scl', '#22c55e')
+    connect(sensor1, 'addr', esp32, 'gnd', '#64748b') // ADD -> GND => 0x23
 
-    connect(sensor2, 'vcc', shield, '3v3', '#f97316')
-    connect(sensor2, 'gnd', shield, 'gnd', '#4b5563')
-    connect(sensor2, 'sda', shield, 'sda', '#eab308')
-    connect(sensor2, 'scl', shield, 'scl', '#22c55e')
-    connect(sensor2, 'addr', shield, '3v3', '#f97316')
+    connect(sensor2, 'vcc', esp32, '3v3', '#f97316')
+    connect(sensor2, 'gnd', esp32, 'gnd', '#4b5563')
+    connect(sensor2, 'sda', esp32, 'sda', '#eab308')
+    connect(sensor2, 'scl', esp32, 'scl', '#22c55e')
+    connect(sensor2, 'addr', esp32, '3v3', '#f97316') // ADD -> 3.3V => 0x5C
   } else {
-    connect(sensor1, 'sig', shield, 'a0', '#38bdf8')
-    connect(sensor1, 'vcc', shield, 'ex5v', '#e5484d')
-    connect(sensor1, 'gnd', shield, 'gnd', '#4b5563')
+    connect(sensor1, 'sig', esp32, 'io35', '#38bdf8')
+    connect(sensor1, 'vcc', esp32, '5v', '#e5484d')
+    connect(sensor1, 'gnd', esp32, 'gnd', '#4b5563')
 
-    connect(sensor2, 'sig', shield, 'a1', '#38bdf8')
-    connect(sensor2, 'vcc', shield, 'ex5v', '#e5484d')
-    connect(sensor2, 'gnd', shield, 'gnd', '#4b5563')
+    connect(sensor2, 'sig', esp32, 'io34', '#38bdf8')
+    connect(sensor2, 'vcc', esp32, '5v', '#e5484d')
+    connect(sensor2, 'gnd', esp32, 'gnd', '#4b5563')
   }
 
-  // Outputs (D2 = IO16, D3 = IO17)
-  connect(out1, 'sig', shield, 'd2', '#3b82f6')
-  connect(out1, 'vcc', shield, 'ex5v', '#e5484d')
-  connect(out1, 'gnd', shield, 'gnd', '#4b5563')
+  // 4. Module Relay 5V (6 chân) -> điều khiển GPIO18, đóng ngắt đồng bộ 2 LED 5V qua COM/NO
+  connect(relay, 'vcc', esp32, '5v', '#e5484d')
+  connect(relay, 'gnd', esp32, 'gnd', '#4b5563')
+  connect(relay, 'sig', esp32, 'io18', '#3b82f6')
 
-  connect(out2, 'sig', shield, 'd3', '#3b82f6')
-  connect(out2, 'vcc', shield, 'ex5v', '#e5484d')
-  connect(out2, 'gnd', shield, 'gnd', '#4b5563')
+  connect(relay, 'com', esp32, '5v', '#e5484d')
+  connect(relay, 'no', led1, 'vcc', '#06b6d4')
+  connect(relay, 'no', led1, 'sig', '#06b6d4')
+  connect(relay, 'no', led2, 'vcc', '#06b6d4')
+  connect(relay, 'no', led2, 'sig', '#06b6d4')
+  connect(led1, 'gnd', esp32, 'gnd', '#4b5563')
+  connect(led2, 'gnd', esp32, 'gnd', '#4b5563')
 
-  // Keypad R1/R2 -> D4/D5 (sample matrix lines)
-  connect(keypad, 'r1', shield, 'd4', '#a855f7')
-  connect(keypad, 'r2', shield, 'd5', '#a855f7')
+  // 5. Bàn phím ma trận 4×4 (đủ 8 chân: R1..R4 = 13,14,27,26 | C1..C4 = 25,33,32,23)
+  connect(keypad, 'r1', esp32, 'io13', '#a855f7')
+  connect(keypad, 'r2', esp32, 'io14', '#a855f7')
+  connect(keypad, 'r3', esp32, 'io27', '#a855f7')
+  connect(keypad, 'r4', esp32, 'io26', '#a855f7')
+  connect(keypad, 'c1', esp32, 'io25', '#ec4899')
+  connect(keypad, 'c2', esp32, 'io33', '#ec4899')
+  connect(keypad, 'c3', esp32, 'io32', '#ec4899')
+  connect(keypad, 'c4', esp32, 'io23', '#ec4899')
 
   return { parts, wires }
 }

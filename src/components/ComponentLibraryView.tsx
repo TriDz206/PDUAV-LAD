@@ -15,7 +15,7 @@ export function ComponentLibraryView({
 }: ComponentLibraryViewProps) {
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL')
-  const [scopeFilter, setScopeFilter] = useState<'all' | 'real' | 'classic' | 'custom'>('all')
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'real' | 'classic' | 'custom'>('real')
   const [detail, setDetail] = useState<HardwareComponent | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
 
@@ -155,11 +155,9 @@ export function ComponentLibraryView({
   return (
     <div className="workspace-scroll">
       <div className="view-header-bar">
-        <div>
-          <h2>Thư Viện Linh Kiện Kỹ Thuật</h2>
-          <p className="view-subtitle">
-            Quản lý thông số, ảnh thực tế trước/sau, pinout, thư viện lập trình và mở rộng linh kiện mới ({catalog.length} mục).
-          </p>
+        <div className="title-with-badge">
+          <h2>Thư Viện Linh Kiện</h2>
+          <span className="hw-badge">{catalog.length} mục</span>
         </div>
 
         <div className="control-cluster">
@@ -231,8 +229,8 @@ export function ComponentLibraryView({
               <div className="muted-sub mono">{item.model}</div>
               <p className="lib-summary">{item.summary}</p>
               <div className="lib-specs-mini">
-                <span>⚡ {item.voltage}</span>
-                <span>🔌 {item.pins.length} chân</span>
+                <span>{item.voltage}</span>
+                <span>{item.pins.length} chân</span>
               </div>
             </div>
             <div className="lib-card-actions">

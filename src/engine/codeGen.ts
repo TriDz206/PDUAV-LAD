@@ -173,6 +173,68 @@ ${
 `
 }
 
+function findConnectedEsp32GpioForPart(
+  parts: PlacedPart[],
+  wires: Wire[],
+  targetPartId: number,
+  targetPinId?: string,
+): number | null {
+  const pinIdToGpio: Record<string, number> = {
+    io16: 16,
+    d2: 16,
+    io17: 17,
+    d3: 17,
+    io13: 13,
+    io18: 18,
+    io19: 19,
+    io23: 23,
+    io33: 33,
+    io34: 34,
+    a1: 34,
+    io35: 35,
+    a0: 35,
+    d4: 25,
+    d5: 26,
+  }
+  const mcuIds = new Set(
+    parts.filter((p) => p.type === 'vietduino_esp32' || p.type === 'mke_b03').map((p) => p.id),
+  )
+
+  const checkDirect = (partId: number, pinId?: string): number | null => {
+    for (const w of wires) {
+      const aMatch = w.a.partId === partId && (!pinId || w.a.pinId === pinId)
+      const bMatch = w.b.partId === partId && (!pinId || w.b.pinId === pinId)
+      if (aMatch && w.b.partId !== undefined && mcuIds.has(w.b.partId) && w.b.pinId) {
+        const gpio = pinIdToGpio[w.b.pinId]
+        if (gpio !== undefined) return gpio
+      }
+      if (bMatch && w.a.partId !== undefined && mcuIds.has(w.a.partId) && w.a.pinId) {
+        const gpio = pinIdToGpio[w.a.pinId]
+        if (gpio !== undefined) return gpio
+      }
+    }
+    return null
+  }
+
+  const direct = checkDirect(targetPartId, targetPinId)
+  if (direct !== null) return direct
+
+  // Nếu LED đi qua điện trở nối tiếp, lần ngược qua điện trở về chân GPIO
+  for (const w of wires) {
+    const aMatch = w.a.partId === targetPartId && (!targetPinId || w.a.pinId === targetPinId)
+    const bMatch = w.b.partId === targetPartId && (!targetPinId || w.b.pinId === targetPinId)
+    const peerPartId = aMatch ? w.b.partId : bMatch ? w.a.partId : undefined
+    if (peerPartId !== undefined) {
+      const peer = parts.find((p) => p.id === peerPartId)
+      if (peer?.type === 'resistor') {
+        const viaRes = checkDirect(peer.id)
+        if (viaRes !== null) return viaRes
+      }
+    }
+  }
+  return null
+}
+
 export function generateCodeFromCircuit(
   parts: PlacedPart[],
   wires: Wire[],
@@ -181,14 +243,43 @@ export function generateCodeFromCircuit(
   const hasBh1750 = parts.some((p) => p.type === 'bh1750')
   const hasMkeS02 = parts.some((p) => p.type === 'mke_s02')
   const hasRelay = parts.some((p) => p.type === 'mke_m05')
-  const hasLed = parts.some((p) => p.type === 'mke_m01' || p.type === 'led')
-
-  let derivedProfile: HardwareProfile = sim.hardwareProfile
-  if (hasBh1750 && !hasMkeS02) derivedProfile = hasRelay && hasLed ? 'hybrid' : 'bh1750_relay'
-  else if (hasMkeS02 && !hasBh1750) derivedProfile = 'mkes02_led'
+  const hasMkeLed = parts.some((p) => p.type === 'mke_m01')
+  const hasDiscreteLed = parts.some((p) => p.type === 'led')
+  const hasLcd = parts.some((p) => p.type === 'lcd2004_i2c')
+  const hasRtc = parts.some((p) => p.type === 'mke_m09')
+  const hasKeypad = parts.some((p) => p.type === 'keypad4x4')
+  const dhtPart = parts.find((p) => p.type === 'dht22')
 
   const headerComment = `// Sinh tu so do mach hien tai: ${parts.length} linh kien, ${wires.length} day noi\n`
-  return headerComment + generateChrysanthemumCode(sim, derivedProfile)
+
+  // Nếu là mạch tổng thể Vườn Hoa Cúc (có RTC/Keypad/Relay/LDR) → giữ nguyên code đầy đủ
+  if (hasRtc || hasKeypad || hasRelay || hasMkeS02 || hasMkeLed) {
+    let derivedProfile: HardwareProfile = sim.hardwareProfile
+    if (hasBh1750 && !hasMkeS02) derivedProfile = hasRelay && (hasMkeLed || hasDiscreteLed) ? 'hybrid' : 'bh1750_relay'
+    else if (hasMkeS02 && !hasBh1750) derivedProfile = 'mkes02_led'
+    return headerComment + generateChrysanthemumCode(sim, derivedProfile)
+  }
+
+  // Sinh code chính xác theo các mạch độc lập từ Circuit Planner / Auto-Wiring
+  if (dhtPart || hasBh1750 || hasLcd || hasDiscreteLed) {
+    const dhtPin = dhtPart ? (findConnectedEsp32GpioForPart(parts, wires, dhtPart.id, 'data') ?? 16) : null
+    const ledPart = parts.find((p) => p.type === 'led')
+    const ledPin = ledPart ? (findConnectedEsp32GpioForPart(parts, wires, ledPart.id, 'anode') ?? 16) : null
+    const usesI2c = hasBh1750 || hasLcd
+
+    return `${headerComment}// Vietduino ESP32 (ESP-WROOM-32E) · Pinout dong bo tu so do dau day
+${usesI2c ? '#include <Wire.h>\n' : ''}${hasBh1750 ? '#include <BH1750.h>\n' : ''}${hasLcd ? '#include <LiquidCrystal_I2C.h>\n' : ''}${dhtPart ? '#include <DHT.h>\n' : ''}
+${usesI2c ? 'constexpr int I2C_SDA_PIN = 21;\nconstexpr int I2C_SCL_PIN = 22;\n' : ''}${hasBh1750 ? 'BH1750 lightMeter(0x23);\n' : ''}${hasLcd ? 'LiquidCrystal_I2C lcd(0x27, 20, 4);\n' : ''}${dhtPart && dhtPin !== null ? `constexpr int DHT_PIN = ${dhtPin};\nDHT dht(DHT_PIN, DHT22);\n` : ''}${ledPart && ledPin !== null ? `constexpr int LED_PIN = ${ledPin};\n` : ''}
+void setup() {
+  Serial.begin(115200);
+${usesI2c ? '  Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);\n' : ''}${hasBh1750 ? '  lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, 0x23, &Wire);\n' : ''}${hasLcd ? '  lcd.init();\n  lcd.backlight();\n  lcd.setCursor(0, 0);\n  lcd.print("PDUAV-LAB ESP32");\n' : ''}${dhtPart ? '  dht.begin();\n' : ''}${ledPart && ledPin !== null ? '  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n' : ''}}
+
+void loop() {
+${hasBh1750 ? '  float lux = lightMeter.readLightLevel();\n  Serial.printf("BH1750 Lux: %.1f lx\\n", lux);\n' : ''}${dhtPart ? '  float h = dht.readHumidity();\n  float t = dht.readTemperature();\n  if (!isnan(h) && !isnan(t)) {\n    Serial.printf("DHT22 T=%.1f C | H=%.1f %%\\n", t, h);\n  }\n' : ''}${hasLcd ? `  lcd.setCursor(0, 1);\n  lcd.print(${hasBh1750 ? '"LUX: " + String(lux, 1) + " lx   "' : dhtPart ? '"T:" + String(t, 1) + "C H:" + String(h, 0) + "%  "' : '"I2C LCD READY       "'});\n` : ''}${ledPart && ledPin !== null ? '  digitalWrite(LED_PIN, HIGH);\n  delay(500);\n  digitalWrite(LED_PIN, LOW);\n  delay(500);\n' : '  delay(1000);\n'}}
+`
+  }
+
+  return headerComment + generateChrysanthemumCode(sim, sim.hardwareProfile)
 }
 
 export function generatePresetTestSketch(preset: 'rtc' | 'bh1750' | 'mkes02'): string {

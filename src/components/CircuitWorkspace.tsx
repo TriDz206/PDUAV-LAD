@@ -4,13 +4,36 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileCode2,
   Info,
+  Maximize2,
+  Printer,
   RotateCw,
   ShieldCheck,
+  Sparkles,
   Upload,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
+import { AutoCircuitModal } from './AutoCircuitModal'
 import { findComponentByType } from '../data/hardwareCatalog'
+import { assetUrl } from '../utils/assetUrl'
+import {
+  BREADBOARD_HEIGHT,
+  BREADBOARD_WIDTH,
+  getBreadboardHoles,
+} from '../engine/breadboard'
 import { getPinAbsolutePosition, getPartSize, runCircuitErc } from '../engine/erc'
+import {
+  DEFAULT_WIRE_COLOR,
+  buildOrthogonalPath,
+  getPathMidpoint,
+  getWirePath,
+  normalizeProjectWires,
+  resolveEndpointPosition,
+  resolveEndpointNode,
+  wirePathToSvgPoints,
+} from '../engine/wiring'
 import type {
   ErcIssue,
   ErcSeverity,
@@ -148,6 +171,23 @@ function PartGraphic({
     )
   }
 
+  if (type === 'dht22') {
+    return (
+      <svg viewBox="0 0 120 70" className="part-svg">
+        <rect x="26" y="8" width="68" height="52" rx="6" fill="#e2e8f0" stroke="#64748b" strokeWidth="2" />
+        <g stroke="#94a3b8" strokeWidth="1.2">
+          <line x1="36" y1="18" x2="84" y2="18" />
+          <line x1="36" y1="26" x2="84" y2="26" />
+          <line x1="36" y1="34" x2="84" y2="34" />
+          <line x1="36" y1="42" x2="84" y2="42" />
+        </g>
+        <text x="60" y="55" textAnchor="middle" fill="#0f172a" fontSize="10" fontWeight="700">
+          DHT22
+        </text>
+      </svg>
+    )
+  }
+
   return (
     <svg viewBox="0 0 120 70" className="part-svg">
       <rect x="24" y="12" width="72" height="46" rx="8" fill="#394b5e" stroke="#8ca6bc" />
@@ -173,11 +213,15 @@ export function CircuitWorkspace({
   onGenerateCodeFromCircuit,
 }: CircuitWorkspaceProps) {
   const [selected, setSelected] = useState<number | null>(null)
+  const [schematicMode, setSchematicMode] = useState<'din' | 'color' | 'canvas'>('din')
+  const [sheetZoom, setSheetZoom] = useState<number | 'fit'>('fit')
+  const [showAutoDesign, setShowAutoDesign] = useState(false)
   const [wireMode, setWireMode] = useState(false)
   const [wireStart, setWireStart] = useState<WireEndpoint | null>(null)
   const [wireCursor, setWireCursor] = useState<{ x: number; y: number } | null>(null)
-  const [wireColor, setWireColor] = useState('#e8a33d')
+  const [wireColor, setWireColor] = useState(DEFAULT_WIRE_COLOR)
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
+  const [bendDrag, setBendDrag] = useState<{ wireId: number; index: number } | null>(null)
 
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
@@ -291,6 +335,8 @@ export function CircuitWorkspace({
     setParts((p) => p.filter((x) => x.id !== selected))
     setWires((w) => w.filter((x) => x.a.partId !== selected && x.b.partId !== selected))
     setSelected(null)
+    setSelectedWire(null)
+    setBendDrag(null)
   }
 
   const rotateSelected = () => {
@@ -309,21 +355,31 @@ export function CircuitWorkspace({
       setWireStart(point)
       setWireCursor({ x: point.x, y: point.y })
       setSelectedWire(null)
-    } else {
-      if (wireStart.x !== point.x || wireStart.y !== point.y) {
-        setWires((w) => [
-          ...w,
-          {
-            id: Date.now() + Math.floor(Math.random() * 1000),
-            a: wireStart,
-            b: point,
-            color: wireColor,
-          },
-        ])
-      }
-      setWireStart(null)
-      setWireCursor(null)
+      return
     }
+
+    const startNode = resolveEndpointNode(catalog, parts, wireStart)
+    const endNode = resolveEndpointNode(catalog, parts, point)
+    const startPosition = resolveEndpointPosition(catalog, parts, wireStart)
+    const endPosition = resolveEndpointPosition(catalog, parts, point)
+    const samePoint =
+      startPosition.x === endPosition.x && startPosition.y === endPosition.y
+
+    if (startNode !== endNode && !samePoint) {
+      const wireId = genCircuitId()
+      setWires((w) => [
+        ...w,
+        {
+          id: wireId,
+          a: wireStart,
+          b: point,
+          color: wireColor,
+        },
+      ])
+      setSelectedWire(wireId)
+    }
+    setWireStart(null)
+    setWireCursor(null)
   }
 
   const startDrag = (e: React.PointerEvent<HTMLDivElement>, id: number) => {
@@ -382,10 +438,79 @@ export function CircuitWorkspace({
 
   const stopDrag = () => setDragging(null)
 
+  const updateWireBend = (
+    wireId: number,
+    index: number,
+    clientX: number,
+    clientY: number,
+  ) => {
+    const canvas = document.querySelector('.circuit-canvas') as HTMLElement | null
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const x = Math.round((clientX - rect.left) / zoom / 10) * 10
+    const y = Math.round((clientY - rect.top) / zoom / 10) * 10
+
+    setWires((previous) =>
+      previous.map((wire) => {
+        if (wire.id !== wireId) return wire
+        const currentPath = getWirePath(catalog, parts, wire)
+        const currentBends =
+          wire.bends && wire.bends.length > 0
+            ? wire.bends.map((bend) => ({ ...bend }))
+            : [{ ...getPathMidpoint(currentPath) }]
+        while (currentBends.length <= index) {
+          currentBends.push({ ...getPathMidpoint(currentPath) })
+        }
+        currentBends[index] = { x, y }
+        return { ...wire, bends: currentBends }
+      }),
+    )
+  }
+
+  const handleBendPointerDown = (
+    e: React.PointerEvent<SVGCircleElement>,
+    wireId: number,
+    index: number,
+  ) => {
+    e.stopPropagation()
+    e.preventDefault()
+    setBendDrag({ wireId, index })
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore pointer capture errors
+    }
+  }
+
+  const handleBendPointerMove = (e: React.PointerEvent<SVGCircleElement>) => {
+    if (!bendDrag) return
+    e.stopPropagation()
+    e.preventDefault()
+    updateWireBend(bendDrag.wireId, bendDrag.index, e.clientX, e.clientY)
+  }
+
+  const handleBendPointerUp = (e: React.PointerEvent<SVGCircleElement>) => {
+    e.stopPropagation()
+    setBendDrag(null)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+  }
+
+  const removeSelectedBends = () => {
+    if (selectedWire === null) return
+    setWires((previous) =>
+      previous.map((wire) =>
+        wire.id === selectedWire ? { ...wire, bends: undefined } : wire,
+      ),
+    )
+  }
+
   const handlePanStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     const target = e.target as HTMLElement
     if (target.closest('.placed-part') || target.closest('.placed-breadboard')) return
+    if (target.closest('.wire-group') || target.closest('.wire-bend-handle')) return
     if (!target.closest('.canvas-grid, .canvas-label, .wire-layer, .circuit-canvas')) return
     const wrapper = e.currentTarget
     setPanStart({
@@ -420,6 +545,7 @@ export function CircuitWorkspace({
 
   const handlePanEnd = (e: React.PointerEvent<HTMLDivElement>) => {
     setPanStart(null)
+    setBendDrag(null)
     stopDrag()
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
@@ -446,9 +572,19 @@ export function CircuitWorkspace({
   }
 
   const saveSchematic = () => {
-    const blob = new Blob([JSON.stringify({ parts, wires }, null, 2)], {
-      type: 'application/json',
-    })
+    const normalizedWires = normalizeProjectWires(catalog, parts, wires)
+    const blob = new Blob(
+      [
+        JSON.stringify(
+          { version: '2.1.0', parts, wires: normalizedWires },
+          null,
+          2,
+        ),
+      ],
+      {
+        type: 'application/json',
+      },
+    )
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -466,7 +602,9 @@ export function CircuitWorkspace({
         const data = JSON.parse(String(reader.result))
         if (Array.isArray(data.parts) && Array.isArray(data.wires)) {
           setParts(data.parts)
-          setWires(data.wires)
+          setWires(normalizeProjectWires(catalog, data.parts, data.wires))
+          setSelected(null)
+          setSelectedWire(null)
         }
       } catch {
         // Ignore invalid schematic file
@@ -484,6 +622,145 @@ export function CircuitWorkspace({
 
   const selectedPart = selected !== null ? parts.find((p) => p.id === selected) : undefined
   const selectedCompDef = selectedPart ? findComponentByType(catalog, selectedPart.type) : undefined
+  const selectedWireObject =
+    selectedWire !== null ? wires.find((wire) => wire.id === selectedWire) : undefined
+  const selectedWirePath = selectedWireObject
+    ? getWirePath(catalog, parts, selectedWireObject)
+    : []
+  const selectedWireBendHandles = selectedWireObject
+    ? selectedWireObject.bends && selectedWireObject.bends.length > 0
+      ? selectedWireObject.bends.map((bend, index) => ({ point: bend, index }))
+      : [{ point: getPathMidpoint(selectedWirePath), index: 0 }]
+    : []
+  const wirePreviewPoints =
+    wireStart && wireCursor
+      ? wirePathToSvgPoints(
+          buildOrthogonalPath(
+            resolveEndpointPosition(catalog, parts, wireStart),
+            wireCursor,
+          ),
+        )
+      : null
+
+  if (schematicMode !== 'canvas') {
+    const isDin = schematicMode === 'din'
+    const svgSrc = assetUrl(isDin ? '/so-do-nguyen-ly-esp32.svg' : '/so-do-dau-noi-esp32.svg')
+    const pngSrc = assetUrl(isDin ? '/so-do-nguyen-ly-esp32.png' : '/so-do-dau-noi-esp32.png')
+    const baseW = isDin ? 1800 : 2240
+    const baseH = isDin ? 2160 : 1450
+    const isFit = sheetZoom === 'fit'
+    const numericZoom = isFit ? 0.65 : sheetZoom
+
+    return (
+      <div className="din-schematic-shell">
+        <div className="din-schematic-toolbar no-print">
+          <div className="segmented-control">
+            <button
+              className={schematicMode === 'din' ? 'active' : ''}
+              onClick={() => {
+                setSchematicMode('din')
+                setSheetZoom('fit')
+              }}
+            >
+              Sơ đồ kỹ thuật (DIN)
+            </button>
+            <button
+              className={schematicMode === 'color' ? 'active' : ''}
+              onClick={() => {
+                setSchematicMode('color')
+                setSheetZoom('fit')
+              }}
+            >
+              Sơ đồ màu
+            </button>
+            <button
+              className="din-canvas-tab-btn"
+              onClick={() => setSchematicMode('canvas')}
+              title="Chuyển sang trình kéo thả linh kiện & kiểm tra ERC"
+            >
+              Chỉnh sửa mạch
+            </button>
+          </div>
+
+          <div className="control-cluster">
+            <button
+              className="btn-secondary"
+              onClick={() =>
+                setSheetZoom((z) => Math.max(0.35, Number(((z === 'fit' ? 0.65 : z) - 0.1).toFixed(2))))
+              }
+              title="Thu nhỏ"
+            >
+              <ZoomOut size={13} />
+            </button>
+            <button
+              className="btn-secondary"
+              onClick={() => setSheetZoom('fit')}
+              title="Vừa màn hình"
+            >
+              <Maximize2 size={13} /> {isFit ? 'Vừa khung' : `${Math.round(numericZoom * 100)}%`}
+            </button>
+            <button
+              className="btn-secondary"
+              onClick={() =>
+                setSheetZoom((z) => Math.min(2, Number(((z === 'fit' ? 0.65 : z) + 0.1).toFixed(2))))
+              }
+              title="Phóng to"
+            >
+              <ZoomIn size={13} />
+            </button>
+            <a
+              className="btn-primary iot-ext-link"
+              href={pngSrc}
+              download={isDin ? 'so-do-nguyen-ly-esp32.png' : 'so-do-dau-noi-esp32.png'}
+            >
+              <Download size={13} /> Tải PNG
+            </a>
+            <a
+              className="btn-secondary iot-ext-link"
+              href={svgSrc}
+              download={isDin ? 'so-do-nguyen-ly-esp32.svg' : 'so-do-dau-noi-esp32.svg'}
+            >
+              <FileCode2 size={13} /> SVG
+            </a>
+            <button className="btn-secondary" onClick={() => window.print()} title="In sơ đồ (A4)">
+              <Printer size={13} /> In
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="din-schematic-viewport"
+          onWheel={(e) => {
+            if (!e.ctrlKey && !e.metaKey) return
+            e.preventDefault()
+            setSheetZoom((z) => {
+              const cur = z === 'fit' ? 0.65 : z
+              const next = cur + (e.deltaY < 0 ? 0.08 : -0.08)
+              return Math.min(2, Math.max(0.35, Number(next.toFixed(2))))
+            })
+          }}
+        >
+          <div
+            className={`din-schematic-paper ${isFit ? 'is-fit' : ''}`}
+            style={
+              isFit
+                ? undefined
+                : {
+                    width: Math.round(baseW * numericZoom),
+                    height: Math.round(baseH * numericZoom),
+                  }
+            }
+          >
+            <img
+              src={svgSrc}
+              alt={isDin ? 'Sơ đồ nguyên lý kỹ thuật DIN ESP32 IoT' : 'Sơ đồ nối dây bản màu ESP32 IoT'}
+              draggable={false}
+            />
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -492,12 +769,7 @@ export function CircuitWorkspace({
       {/* Left Component Palette */}
       <aside className={`library-panel ${leftCollapsed ? 'collapsed' : ''}`}>
         <div className="panel-title">
-          {!leftCollapsed && (
-            <div>
-              <small>COMPONENTS</small>
-              <h3>Linh kiện sơ đồ</h3>
-            </div>
-          )}
+          {!leftCollapsed && <h3>Linh kiện sơ đồ</h3>}
           <button className="collapse-btn" onClick={() => setLeftCollapsed(!leftCollapsed)}>
             {leftCollapsed ? '›' : '‹'}
           </button>
@@ -557,13 +829,21 @@ export function CircuitWorkspace({
         <div className="editor-toolbar">
           <div className="tools">
             <button
+              className="primary-btn"
+              onClick={() => setSchematicMode('din')}
+              title="Quay lại sơ đồ nguyên lý chuẩn kỹ thuật (DIN)"
+            >
+              Sơ đồ DIN
+            </button>
+            <button
               className={!wireMode ? 'tool-active' : ''}
               onClick={() => {
                 setWireMode(false)
                 setWireStart(null)
               }}
+              title="Chọn và kéo linh kiện"
             >
-              ↖ Chọn / Kéo
+              ↖ Chọn
             </button>
             <button
               className={wireMode ? 'tool-active' : ''}
@@ -571,6 +851,7 @@ export function CircuitWorkspace({
                 setWireMode(!wireMode)
                 setWireStart(null)
               }}
+              title="Đấu dây giữa các chân"
             >
               〰 Nối dây
             </button>
@@ -590,47 +871,71 @@ export function CircuitWorkspace({
                 }}
               />
             </label>
-            <button onClick={rotateSelected} disabled={selected === null}>
-              <RotateCw size={12} /> Xoay 90°
+            <button onClick={rotateSelected} disabled={selected === null} title="Xoay 90°">
+              <RotateCw size={12} /> 90°
+            </button>
+            <button
+              onClick={removeSelectedBends}
+              disabled={!selectedWireObject?.bends?.length}
+              title="Bỏ điểm bẻ hướng của dây đang chọn"
+            >
+              Bỏ bend
             </button>
             <button
               onClick={() => {
                 if (selectedWire !== null) {
                   setWires((w) => w.filter((wire) => wire.id !== selectedWire))
                   setSelectedWire(null)
+                  setBendDrag(null)
                 } else {
                   setWires([])
                 }
               }}
+              title={selectedWire !== null ? 'Xóa dây đang chọn' : 'Xóa tất cả dây'}
             >
-              {selectedWire !== null ? 'Xóa dây chọn' : 'Xóa hết dây'}
+              {selectedWire !== null ? 'Xóa dây' : 'Xóa dây hết'}
             </button>
-            <button onClick={deleteSelected} disabled={selected === null}>
-              ⌫ Xóa linh kiện
+            <button onClick={deleteSelected} disabled={selected === null} title="Xóa linh kiện đang chọn">
+              ⌫ Xóa
             </button>
           </div>
 
           <div className="tools">
-            <button className="primary-btn" onClick={onLoadPreset}>
-              Nạp sơ đồ Hoa Cúc
+            <button
+              className="primary-btn"
+              onClick={() => setShowAutoDesign(true)}
+              title="AI phân tích yêu cầu tiếng Việt, ánh xạ chân và tự động đấu dây"
+            >
+              <Sparkles size={12} /> AI Mạch
+            </button>
+            <button
+              onClick={onLoadPreset}
+              title="Nạp sơ đồ nối dây hoàn thiện: ESP32 + LCD2004 + RTC + 2×BH1750 + Relay 2 LED + Keypad 4×4"
+            >
+              Mạch hoàn thiện
             </button>
             <button
               className={ercStale ? 'btn-warn' : ''}
               onClick={runErc}
-              title="Chạy ERC trên đúng state parts/wires hiện tại"
+              title="Chạy kiểm tra ERC trên sơ đồ hiện tại"
             >
               <ShieldCheck size={12} />{' '}
               {ercRun
                 ? ercStale
-                  ? 'Chạy lại ERC'
-                  : `Kiểm tra lại (${errorCount} lỗi)`
-                : 'Kiểm tra mạch'}
+                  ? 'ERC*'
+                  : `ERC (${errorCount})`
+                : 'ERC'}
             </button>
-            <button onClick={onGenerateCodeFromCircuit}>Sinh code ESP32</button>
-            <button onClick={saveSchematic}>
+            <button onClick={onGenerateCodeFromCircuit} title="Sinh code ESP32 từ sơ đồ">
+              Code
+            </button>
+            <button onClick={() => setZoom(1)} title="Đặt lại tỉ lệ 100%">
+              {Math.round(zoom * 100)}%
+            </button>
+            <button onClick={saveSchematic} title="Lưu sơ đồ (.json)">
               <Download size={12} /> Lưu
             </button>
-            <label className="tool-file-btn">
+            <label className="tool-file-btn" title="Mở sơ đồ (.json)">
               <Upload size={12} /> Mở
               <input type="file" accept=".json" onChange={openSchematic} hidden />
             </label>
@@ -656,125 +961,144 @@ export function CircuitWorkspace({
               }}
             >
               <div className="canvas-grid" />
-              <div className="canvas-label">
-                CIRCUIT WORKSPACE · {wireMode ? 'WIRE MODE' : 'SELECT MODE'} · ZOOM {Math.round(zoom * 100)}%
-              </div>
 
               <svg className="wire-layer" width="1800" height="1200">
-                {wires.map((wire) => (
-                  <g
-                    key={wire.id}
-                    className={selectedWire === wire.id ? 'wire-selected' : ''}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setSelectedWire(wire.id)
-                      setWireColor(wire.color || '#e8a33d')
-                    }}
-                    style={{ cursor: 'pointer', pointerEvents: 'auto' }}
-                  >
-                    <line
-                      x1={wire.a.x}
-                      y1={wire.a.y}
-                      x2={wire.b.x}
-                      y2={wire.b.y}
-                      stroke="transparent"
-                      strokeWidth="14"
-                      strokeLinecap="butt"
-                      pointerEvents="stroke"
-                    />
-                    <line
-                      x1={wire.a.x}
-                      y1={wire.a.y}
-                      x2={wire.b.x}
-                      y2={wire.b.y}
-                      stroke={wire.color || '#e8a33d'}
-                      strokeWidth={selectedWire === wire.id ? 5 : 3}
-                      strokeLinecap="butt"
-                      pointerEvents="stroke"
-                    />
-                  </g>
-                ))}
-                {wireStart && wireCursor && (
-                  <line
-                    x1={wireStart.x}
-                    y1={wireStart.y}
-                    x2={wireCursor.x}
-                    y2={wireCursor.y}
+                {wires.map((wire) => {
+                  const path = getWirePath(catalog, parts, wire)
+                  const points = wirePathToSvgPoints(path)
+                  const isSelected = selectedWire === wire.id
+                  return (
+                    <g
+                      key={wire.id}
+                      className={`wire-group ${isSelected ? 'wire-selected' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSelectedWire(wire.id)
+                        setWireColor(wire.color || DEFAULT_WIRE_COLOR)
+                        setBendDrag(null)
+                      }}
+                      style={{ cursor: 'pointer', pointerEvents: 'auto' }}
+                    >
+                      <polyline
+                        className="wire-hit"
+                        points={points}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth="14"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        pointerEvents="stroke"
+                      />
+                      <polyline
+                        className="wire-line"
+                        points={points}
+                        fill="none"
+                        stroke={wire.color || DEFAULT_WIRE_COLOR}
+                        strokeWidth={isSelected ? 5 : 3}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        pointerEvents="stroke"
+                      />
+                    </g>
+                  )
+                })}
+                {wirePreviewPoints && (
+                  <polyline
+                    points={wirePreviewPoints}
+                    fill="none"
                     stroke={wireColor}
                     strokeWidth="3"
                     strokeDasharray="7 5"
-                    strokeLinecap="butt"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                     pointerEvents="none"
                   />
                 )}
+                {selectedWireObject &&
+                  selectedWireBendHandles.map((handle, index) => (
+                    <circle
+                      key={`bend-${selectedWireObject.id}-${index}`}
+                      className="wire-bend-handle"
+                      cx={handle.point.x}
+                      cy={handle.point.y}
+                      r="6"
+                      fill={wireColor}
+                      stroke="#ffffff"
+                      strokeWidth="2"
+                      pointerEvents="all"
+                      style={{ cursor: 'grab', pointerEvents: 'all' }}
+                      onPointerDown={(e) =>
+                        handleBendPointerDown(e, selectedWireObject.id, handle.index)
+                      }
+                      onPointerMove={handleBendPointerMove}
+                      onPointerUp={handleBendPointerUp}
+                      onPointerCancel={handleBendPointerUp}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  ))}
               </svg>
 
-              {/* Breadboard Parts (Preserved from original PDUAV-LAB) */}
+              {/* Breadboard Parts (electrical model from engine/breadboard) */}
               {parts
                 .filter((part) => part.type === 'breadboard')
-                .map((part) => (
-                  <div
-                    className="breadboard placed-breadboard"
-                    key={part.id}
-                    style={{ left: part.x, top: part.y }}
-                    onPointerDown={(e) => startDrag(e, part.id)}
-                    onClick={() => setSelected(part.id)}
-                  >
-                    <div className="breadboard-name">BREADBOARD</div>
-                    <div className="power-rails">
-                      <div className="rail red-rail">＋</div>
-                      <div className="rail blue-rail">−</div>
-                    </div>
-                    <div className="board-holes">
-                      {Array.from({ length: 30 }, (_, col) => (
-                        <div className="hole-column" key={col}>
-                          {Array.from({ length: 5 }, (_, row) => (
-                            <button
-                              className="hole"
-                              key={row}
-                              title={`Lỗ ${col + 1}-${row + 1}`}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                connectPoint({
-                                  x: part.x + 110 + col * 12,
-                                  y: part.y + 85 + row * 10,
-                                  partId: part.id,
-                                  pinLabel: `BB(${col + 1},${row + 1})`,
-                                })
-                              }}
-                            />
-                          ))}
-                        </div>
+                .map((part) => {
+                  const holes = getBreadboardHoles(part)
+                  return (
+                    <div
+                      className="breadboard placed-breadboard"
+                      key={part.id}
+                      style={{
+                        left: part.x,
+                        top: part.y,
+                        width: BREADBOARD_WIDTH,
+                        height: BREADBOARD_HEIGHT,
+                      }}
+                      onPointerDown={(e) => startDrag(e, part.id)}
+                      onClick={() => setSelected(part.id)}
+                    >
+                      <div className="breadboard-name">BREADBOARD · MB-102</div>
+                      {[
+                        { label: '＋', top: 24, tone: 'pos' },
+                        { label: '−', top: 36, tone: 'neg' },
+                        { label: '＋', top: 184, tone: 'pos' },
+                        { label: '−', top: 196, tone: 'neg' },
+                      ].map((rail, index) => (
+                        <span
+                          key={`${rail.tone}-${index}`}
+                          className={`rail-label rail-label-${rail.tone}`}
+                          style={{ top: rail.top - 8 }}
+                        >
+                          {rail.label}
+                        </span>
+                      ))}
+                      <div className="board-center-gap" style={{ top: 113 }} />
+                      {holes.map((hole) => (
+                        <button
+                          className={`hole hole-${hole.kind} ${
+                            hole.rail ? `hole-rail-${hole.rail}` : ''
+                          }`}
+                          key={hole.id}
+                          style={{
+                            left: hole.x - part.x,
+                            top: hole.y - part.y,
+                          }}
+                          title={`${hole.groupLabel} · ${hole.label}`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            connectPoint({
+                              x: hole.x,
+                              y: hole.y,
+                              partId: part.id,
+                              holeId: hole.id,
+                              pinLabel: hole.label,
+                            })
+                          }}
+                        />
                       ))}
                     </div>
-                    <div className="board-center-gap" />
-                    <div className="board-holes lower-holes">
-                      {Array.from({ length: 30 }, (_, col) => (
-                        <div className="hole-column" key={col}>
-                          {Array.from({ length: 5 }, (_, row) => (
-                            <button
-                              className="hole"
-                              key={row}
-                              title={`Lỗ ${col + 1}-${row + 6}`}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                connectPoint({
-                                  x: part.x + 110 + col * 12,
-                                  y: part.y + 145 + row * 10,
-                                  partId: part.id,
-                                  pinLabel: `BB(${col + 1},${row + 6})`,
-                                })
-                              }}
-                            />
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="breadboard-footer">30 CỘT · 5 + 5 HÀNG · BUS NGUỒN</div>
-                  </div>
-                ))}
+                  )
+                })}
 
               {/* Component Parts */}
               {parts
@@ -847,12 +1171,7 @@ export function CircuitWorkspace({
       {/* Right Inspector & ERC */}
       <aside className={`properties-panel ${rightCollapsed ? 'collapsed' : ''}`}>
         <div className="panel-title">
-          {!rightCollapsed && (
-            <div>
-              <small>INSPECTOR & ERC</small>
-              <h3>Thuộc tính & Kiểm lỗi</h3>
-            </div>
-          )}
+          {!rightCollapsed && <h3>Thuộc tính & ERC</h3>}
           <button className="collapse-btn" onClick={() => setRightCollapsed(!rightCollapsed)}>
             {rightCollapsed ? '‹' : '›'}
           </button>
@@ -932,10 +1251,7 @@ export function CircuitWorkspace({
             </button>
 
             {!ercRun ? (
-              <p className="muted-sub erc-hint">
-                ERC chỉ chạy khi bạn nhấn nút. Kết quả dùng đúng parts/wires hiện tại
-                và sẽ được đánh dấu cũ nếu sơ đồ thay đổi.
-              </p>
+              <p className="muted-sub erc-hint">Nhấn Kiểm tra mạch để chạy ERC trên sơ đồ hiện tại.</p>
             ) : (
               <>
                 <div className="erc-summary">
@@ -1046,6 +1362,20 @@ export function CircuitWorkspace({
           </div>
         )}
       </aside>
+
+      <AutoCircuitModal
+        open={showAutoDesign}
+        catalog={catalog}
+        onClose={() => setShowAutoDesign(false)}
+        onApplyCircuit={(nextParts, nextWires) => {
+          setParts(nextParts)
+          setWires(nextWires)
+          setSelected(null)
+          setSelectedWire(null)
+          setWireStart(null)
+          setErcRun(null)
+        }}
+      />
     </div>
   )
 }

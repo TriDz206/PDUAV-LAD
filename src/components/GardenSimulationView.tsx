@@ -1,5 +1,5 @@
 import { Cloud, CloudRain, Lightbulb, Pause, Play, Sun } from 'lucide-react'
-import type { ControlMode, HardwareProfile, ScheduleZone, SimulationState, WeatherType } from '../types/lab'
+import type { ControlMode, ScheduleZone, SimulationState, WeatherType } from '../types/lab'
 
 interface GardenSimulationViewProps {
   sim: SimulationState
@@ -7,7 +7,6 @@ interface GardenSimulationViewProps {
   onToggleRun: () => void
   onSetMode: (mode: ControlMode) => void
   onChangeLampCount: (count: number) => void
-  onChangeProfile: (profile: HardwareProfile) => void
 }
 
 export function GardenSimulationView({
@@ -16,7 +15,6 @@ export function GardenSimulationView({
   onToggleRun,
   onSetMode,
   onChangeLampCount,
-  onChangeProfile,
 }: GardenSimulationViewProps) {
   const h = sim.hour + sim.minute / 60
   const isNight = h < 5.5 || h >= 18.5
@@ -66,14 +64,9 @@ export function GardenSimulationView({
   return (
     <div className="workspace-scroll">
       <div className="view-header-bar">
-        <div>
-          <div className="title-with-badge">
-            <h2>Mô Phỏng Hệ Thống Chiếu Sáng Vườn Hoa Cúc</h2>
-            <span className="sim-badge">SIMULATION</span>
-          </div>
-          <p className="view-subtitle">
-            Thay đổi thời gian, thời tiết, độ sáng hoặc lịch chiếu để quan sát phản ứng của cảm biến, Relay/LED và các luống hoa cúc.
-          </p>
+        <div className="title-with-badge">
+          <h2>Mô Phỏng Chiếu Sáng Vườn Hoa Cúc</h2>
+          <span className="sim-badge">SIMULATION</span>
         </div>
 
         <div className="control-cluster">
@@ -245,21 +238,7 @@ export function GardenSimulationView({
 
         {/* Control Inspector Column */}
         <div className="eng-panel garden-controls-panel">
-          <h3>Thông Số Môi Trường & Lịch Chiếu</h3>
-
-          <div className="control-group">
-            <label>
-              Cấu hình phần cứng
-              <select
-                value={sim.hardwareProfile}
-                onChange={(e) => onChangeProfile(e.target.value as HardwareProfile)}
-              >
-                <option value="bh1750_relay">2× BH1750 + MKE-M05 Relay (AC 220V)</option>
-                <option value="mkes02_led">2× MKE-S02 LDR + MKE-M01 LED (5VDC)</option>
-                <option value="hybrid">Hỗn hợp (BH1750 + Relay & LED)</option>
-              </select>
-            </label>
-          </div>
+          <h3>Môi Trường & Lịch Chiếu</h3>
 
           <div className="control-group">
             <div className="row-between">

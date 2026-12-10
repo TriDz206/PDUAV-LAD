@@ -51,12 +51,7 @@ export function EngineeringCalculatorView() {
   return (
     <div className="workspace-scroll">
       <div className="view-header-bar">
-        <div>
-          <h2>Tính Toán Kỹ Thuật Hệ Thống Chiếu Sáng</h2>
-          <p className="view-subtitle">
-            Công cụ tính toán công suất, điện năng, điện trở LED, pin dự phòng, năng lượng mặt trời, hiệu suất và tổn hao dây dẫn kèm công thức chuẩn.
-          </p>
-        </div>
+        <h2>Tính Toán Kỹ Thuật</h2>
       </div>
 
       <div className="calc-grid">

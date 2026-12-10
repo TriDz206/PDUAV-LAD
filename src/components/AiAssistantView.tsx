@@ -132,14 +132,9 @@ export function AiAssistantView({
   return (
     <div className="ai-layout">
       <div className="view-header-bar">
-        <div>
-          <div className="title-with-badge">
-            <h2>Trợ Lý Kỹ Thuật AI (Engineering Copilot)</h2>
-            <span className="hw-badge">LOCAL VERIFIED ENGINE</span>
-          </div>
-          <p className="view-subtitle">
-            Phân tích linh kiện, pinout, ERC, code ESP32 và báo cáo dựa trên dữ liệu thực tế; luôn tách bạch [ĐÃ XÁC MINH], [MÔ PHỎNG] và [GIẢ ĐỊNH].
-          </p>
+        <div className="title-with-badge">
+          <h2>Trợ Lý Kỹ Thuật AI</h2>
+          <span className="hw-badge">LOCAL VERIFIED ENGINE</span>
         </div>
       </div>
 

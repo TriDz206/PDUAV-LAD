@@ -73,14 +73,10 @@ export function ChartsMonitorView({
   return (
     <div className="workspace-scroll">
       <div className="view-header-bar">
-        <div>
-          <div className="title-with-badge">
-            <h2>Biểu Đồ & Giám Sát Thời Gian Thực</h2>
-            <span className="sim-badge">SIMULATION</span>
-          </div>
-          <p className="view-subtitle">
-            Theo dõi đồng thời cảm biến ánh sáng, ADC, trạng thái LED/Relay, điện áp, dòng điện, công suất, điện năng, pin và năng lượng mặt trời ({telemetry.length} mẫu).
-          </p>
+        <div className="title-with-badge">
+          <h2>Biểu Đồ & Giám Sát</h2>
+          <span className="sim-badge">SIMULATION</span>
+          <span className="hw-badge">{telemetry.length} mẫu</span>
         </div>
 
         <div className="control-cluster">
@@ -106,7 +102,7 @@ export function ChartsMonitorView({
       <div className="charts-grid-2x">
         <TimeSeriesChart
           title="1. Cường độ Ánh sáng (Lux)"
-          subtitle="BH1750 #1 (0x23) & BH1750 #2 (0x5C) [SIMULATION]"
+          subtitle="BH1750 #1 (0x23) & BH1750 #2 (0x5C)"
           data={sliced}
           series={[
             { key: 'lux1', label: 'Cảm biến 1', color: '#f59e0b', unit: ' lx' },
@@ -115,7 +111,7 @@ export function ChartsMonitorView({
         />
         <TimeSeriesChart
           title="2. Tín hiệu ADC 12-bit (MKE-S02)"
-          subtitle="IO35 (A0) & IO34 (A1) · 0–4095 [SIMULATION]"
+          subtitle="IO35 (A0) & IO34 (A1) · 0–4095"
           data={sliced}
           series={[
             { key: 'adc1', label: 'ADC IO35', color: '#38bdf8' },
@@ -124,7 +120,7 @@ export function ChartsMonitorView({
         />
         <TimeSeriesChart
           title="3. Trạng thái Đèn / LED (ON = 1, OFF = 0)"
-          subtitle="GPIO 16 (Luống 1) & GPIO 17 (Luống 2) [SIMULATION]"
+          subtitle="GPIO 16 (Luống 1) & GPIO 17 (Luống 2)"
           data={sliced}
           series={[
             { key: 'lamp1On', label: 'Luống 1 (IO16)', color: '#10b981', stepped: true },
@@ -133,7 +129,6 @@ export function ChartsMonitorView({
         />
         <TimeSeriesChart
           title="4. Điện áp (V) & Dòng điện (A)"
-          subtitle="Điện áp hệ thống và dòng tải [SIMULATION]"
           data={sliced}
           series={[
             { key: 'voltageV', label: 'Điện áp', color: '#ef4444', unit: ' V' },
@@ -141,8 +136,7 @@ export function ChartsMonitorView({
           ]}
         />
         <TimeSeriesChart
-          title="5. Công suất (W) & Điện năng tiêu thụ (Wh)"
-          subtitle="Tổng phụ tải và năng lượng tích lũy [SIMULATION]"
+          title="5. Công suất (W) & Điện năng (Wh)"
           data={sliced}
           series={[
             { key: 'powerW', label: 'Công suất', color: '#3b82f6', unit: ' W' },
@@ -150,8 +144,7 @@ export function ChartsMonitorView({
           ]}
         />
         <TimeSeriesChart
-          title="6. Dung lượng Pin (%) & Năng lượng Mặt trời (W)"
-          subtitle="Cân bằng sạc/xả mô phỏng [SIMULATION]"
+          title="6. Pin dự phòng (%) & Solar (W)"
           data={sliced}
           series={[
             { key: 'batterySocPct', label: 'Pin SOC', color: '#10b981', unit: '%' },

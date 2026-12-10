@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, CheckCircle2, ImageOff, Lightbulb } from 'lucide-react'
+import { AlertTriangle, ImageOff, Lightbulb } from 'lucide-react'
 import type { HardwareComponent, SimulationState } from '../types/lab'
 import { getLcd2004Lines, handleKeypadPress } from '../engine/simulation'
 
@@ -16,17 +16,34 @@ export function HardwareTwinView({
   sim,
   onUpdateSim,
 }: HardwareTwinViewProps) {
-  const realParts = components.filter((c) => c.isRealProjectPart)
+  const realParts = components.filter((c) => c.isRealProjectPart && Boolean(c.images.front))
   const [selectedId, setSelectedId] = useState<string>(realParts[0]?.id || 'vietduino-esp32')
   const [photoTab, setPhotoTab] = useState<PhotoViewTab>('front')
 
   const selected = realParts.find((c) => c.id === selectedId) || realParts[0]
   const lcdLines = getLcd2004Lines(sim)
 
+  const availablePhotoTabs: Array<{ id: PhotoViewTab; label: string }> = selected
+    ? [
+        ...(selected.images.front ? [{ id: 'front' as const, label: 'Mặt trước' }] : []),
+        ...(selected.images.back ? [{ id: 'back' as const, label: 'Mặt sau' }] : []),
+        ...(selected.images.assembly || selected.images.pinout
+          ? [{ id: 'assembly' as const, label: 'Lắp ráp / Sơ đồ' }]
+          : []),
+        ...(selected.images.renderBoth || selected.images.renderAngle
+          ? [{ id: 'render' as const, label: 'Render' }]
+          : []),
+      ]
+    : []
+
+  const effectivePhotoTab: PhotoViewTab = availablePhotoTabs.some((t) => t.id === photoTab)
+    ? photoTab
+    : (availablePhotoTabs[0]?.id ?? 'front')
+
   const getActivePhoto = (part: HardwareComponent): { url?: string; label: string } => {
-    if (photoTab === 'front') return { url: part.images.front, label: 'Ảnh thực tế mặt trước' }
-    if (photoTab === 'back') return { url: part.images.back, label: 'Ảnh thực tế mặt sau' }
-    if (photoTab === 'assembly') {
+    if (effectivePhotoTab === 'front') return { url: part.images.front, label: 'Ảnh thực tế mặt trước' }
+    if (effectivePhotoTab === 'back') return { url: part.images.back, label: 'Ảnh thực tế mặt sau' }
+    if (effectivePhotoTab === 'assembly') {
       return {
         url: part.images.assembly || part.images.pinout,
         label: part.images.assembly ? 'Ảnh lắp ráp thực tế' : 'Sơ đồ chân tham chiếu',
@@ -53,14 +70,11 @@ export function HardwareTwinView({
   return (
     <div className="workspace-scroll">
       <div className="view-header-bar">
-        <div>
-          <div className="title-with-badge">
-            <h2>Mô Phỏng Cảm Biến & Linh Kiện Thực Tế</h2>
-            <span className="sim-badge">SIMULATION</span>
-          </div>
-          <p className="view-subtitle">
-            Nhấn vào từng linh kiện để xem ảnh thực tế (mặt trước, mặt sau, lắp ráp), pinout và tương tác trực tiếp với LDR/BH1750, RTC, LED, LCD2004 và Keypad 4×4.
-          </p>
+        <div className="title-with-badge">
+          <h2>Cảm Biến & Linh Kiện Thực Tế</h2>
+          <span className={sim.simTag === 'LIVE HARDWARE' ? 'hw-badge online-hw' : 'sim-badge'}>
+            {sim.simTag}
+          </span>
         </div>
       </div>
 
@@ -97,45 +111,37 @@ export function HardwareTwinView({
         {/* Left: Real Component Inspector */}
         {selected && (
           <div className="eng-panel twin-inspector">
-            <div className="row-between">
-              <div>
-                <h3>{selected.name}</h3>
-                <div className="muted-sub">{selected.model} · {selected.manufacturer}</div>
-              </div>
-              <span className="status-pill ok">
-                <CheckCircle2 size={13} /> Đã đối chiếu model
-              </span>
+            <div>
+              <h3>{selected.name}</h3>
+              <div className="muted-sub">{selected.model} · {selected.manufacturer}</div>
             </div>
 
             <div className="photo-tab-bar">
-              <button className={photoTab === 'front' ? 'active' : ''} onClick={() => setPhotoTab('front')}>
-                Mặt trước
-              </button>
-              <button className={photoTab === 'back' ? 'active' : ''} onClick={() => setPhotoTab('back')}>
-                Mặt sau
-              </button>
-              <button className={photoTab === 'assembly' ? 'active' : ''} onClick={() => setPhotoTab('assembly')}>
-                Lắp ráp / Sơ đồ
-              </button>
-              <button className={photoTab === 'render' ? 'active' : ''} onClick={() => setPhotoTab('render')}>
-                Render
-              </button>
+              {availablePhotoTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  className={effectivePhotoTab === tab.id ? 'active' : ''}
+                  onClick={() => setPhotoTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
 
             <div className="real-photo-stage">
               {activePhoto.url ? (
-                <img src={activePhoto.url} alt={`${selected.name} - ${activePhoto.label}`} />
+                <img
+                  src={activePhoto.url}
+                  alt={`${selected.name} - ${activePhoto.label}`}
+                  title={selected.images.sourceDirNote}
+                />
               ) : (
                 <div className="missing-photo-box">
                   <ImageOff size={28} />
-                  <strong>Không có ảnh cho góc nhìn này</strong>
+                  <strong>Chưa có ảnh cho góc nhìn này</strong>
                   <p>{selected.datasheetNotes}</p>
                 </div>
               )}
-            </div>
-            <div className="photo-caption">
-              <span>{activePhoto.label}</span>
-              <span className="muted-sub">{selected.images.sourceDirNote}</span>
             </div>
 
             {selected.images.missingNotes && selected.images.missingNotes.length > 0 && (
@@ -179,10 +185,7 @@ export function HardwareTwinView({
         <div className="twin-sim-stack">
           {/* LDR / BH1750 Twin */}
           <div className="eng-panel">
-            <div className="row-between">
-              <h4>1. Cảm biến ánh sáng (BH1750 I2C & MKE-S02 LDR)</h4>
-              <span className="sim-badge">SIMULATION</span>
-            </div>
+            <h4>1. Cảm biến ánh sáng (BH1750 I2C & MKE-S02 LDR)</h4>
             <div className="control-group">
               <div className="row-between">
                 <span>Cường độ sáng nhập tay: <strong className="mono">{sim.ambientLux.toFixed(1)} lx</strong></span>
@@ -335,10 +338,7 @@ export function HardwareTwinView({
 
           {/* LCD2004 + Keypad 4x4 Interactive Twin */}
           <div className="eng-panel">
-            <div className="row-between">
-              <h4>4. Màn hình LCD2004 (20×4) & Keypad 4×4 Tương Tác</h4>
-              <span className="muted-sub">Nhấn phím thật trên bàn phím bên phải để điều khiển LCD & Đèn</span>
-            </div>
+            <h4>4. LCD2004 (20×4) & Keypad 4×4</h4>
             <div className="lcd-keypad-row">
               <div className="lcd2004-bezel">
                 <div className="lcd2004-screen" aria-label="Màn hình LCD 20x4">

@@ -1,6 +1,21 @@
 import type { HardwareComponent } from '../types/lab'
+import { assetUrl } from '../utils/assetUrl'
 
-export const REAL_HARDWARE_COMPONENTS: HardwareComponent[] = [
+function resolveImages(images: HardwareComponent['images']): HardwareComponent['images'] {
+  const fix = (url?: string) => (url && url.startsWith('/hardware/') ? assetUrl(url) : url)
+  return {
+    ...images,
+    front: fix(images.front),
+    back: fix(images.back),
+    angle: fix(images.angle),
+    renderBoth: fix(images.renderBoth),
+    renderAngle: fix(images.renderAngle),
+    assembly: fix(images.assembly),
+    pinout: fix(images.pinout),
+  }
+}
+
+const RAW_REAL_HARDWARE_COMPONENTS: HardwareComponent[] = [
   {
     id: 'vietduino-esp32',
     type: 'vietduino_esp32',
@@ -49,12 +64,17 @@ export const REAL_HARDWARE_COMPONENTS: HardwareComponent[] = [
     width: 210,
     height: 150,
     pins: [
-      { id: '3v3', label: '3V3', role: 'VCC_3V3', voltage: '3.3V', direction: 'PWR', rx: 0.08, ry: 0.96, notes: 'Nguồn ra 3.3V' },
-      { id: '5v', label: '5V', role: 'VCC_5V', voltage: '5V', direction: 'PWR', rx: 0.2, ry: 0.96, notes: 'Nguồn ra 5V' },
-      { id: 'gnd', label: 'GND', role: 'GND', voltage: '0V', direction: 'PWR', required: true, rx: 0.32, ry: 0.96, notes: 'Mass chung' },
-      { id: 'io35', label: 'A0(35)', gpio: 35, role: 'ADC_INPUT', voltage: '3.3V', direction: 'IN', rx: 0.54, ry: 0.96, notes: 'ADC1 Input-only' },
-      { id: 'io34', label: 'A1(34)', gpio: 34, role: 'ADC_INPUT', voltage: '3.3V', direction: 'IN', rx: 0.68, ry: 0.96, notes: 'ADC1 Input-only' },
-      { id: 'io33', label: 'A2(33)', gpio: 33, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.82, ry: 0.96 },
+      { id: '3v3', label: '3V3', role: 'VCC_3V3', voltage: '3.3V', direction: 'PWR', rx: 0.06, ry: 0.96, notes: 'Nguồn ra 3.3V' },
+      { id: '5v', label: '5V', role: 'VCC_5V', voltage: '5V', direction: 'PWR', rx: 0.14, ry: 0.96, notes: 'Nguồn ra 5V' },
+      { id: 'gnd', label: 'GND', role: 'GND', voltage: '0V', direction: 'PWR', required: true, rx: 0.22, ry: 0.96, notes: 'Mass chung' },
+      { id: 'io14', label: 'D7(14)', gpio: 14, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.31, ry: 0.96 },
+      { id: 'io27', label: 'D6(27)', gpio: 27, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.4, ry: 0.96 },
+      { id: 'io26', label: 'D5(26)', gpio: 26, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.49, ry: 0.96 },
+      { id: 'io25', label: 'D4(25)', gpio: 25, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.58, ry: 0.96 },
+      { id: 'io32', label: 'A3(32)', gpio: 32, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.67, ry: 0.96 },
+      { id: 'io33', label: 'A2(33)', gpio: 33, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.76, ry: 0.96 },
+      { id: 'io34', label: 'A1(34)', gpio: 34, role: 'ADC_INPUT', voltage: '3.3V', direction: 'IN', rx: 0.85, ry: 0.96, notes: 'ADC1 Input-only' },
+      { id: 'io35', label: 'A0(35)', gpio: 35, role: 'ADC_INPUT', voltage: '3.3V', direction: 'IN', rx: 0.94, ry: 0.96, notes: 'ADC1 Input-only' },
       { id: 'scl', label: 'SCL(22)', gpio: 22, role: 'SCL', voltage: '3.3V', direction: 'BIDIR', rx: 0.1, ry: 0.04 },
       { id: 'sda', label: 'SDA(21)', gpio: 21, role: 'SDA', voltage: '3.3V', direction: 'BIDIR', rx: 0.23, ry: 0.04 },
       { id: 'io18', label: 'D13(18)', gpio: 18, role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', rx: 0.35, ry: 0.04 },
@@ -170,49 +190,6 @@ export const REAL_HARDWARE_COMPONENTS: HardwareComponent[] = [
       { id: 'scl', label: 'SCL', role: 'SCL', voltage: '3.3V', direction: 'IN', required: true, rx: 0.5, ry: 0.94 },
       { id: 'sda', label: 'SDA', role: 'SDA', voltage: '3.3V', direction: 'BIDIR', required: true, rx: 0.68, ry: 0.94 },
       { id: 'addr', label: 'ADDR', role: 'GPIO', voltage: '3.3V', direction: 'IN', rx: 0.86, ry: 0.94 },
-    ],
-  },
-  {
-    id: 'mke-s02',
-    type: 'mke_s02',
-    model: 'MKE-S02 LDR Light Sensor',
-    name: 'Cảm biến quang trở MKE-S02',
-    manufacturer: 'MakerEDU',
-    category: 'Cảm biến',
-    isRealProjectPart: true,
-    summary:
-      'Module cảm biến ánh sáng quang trở (LDR) xuất tín hiệu điện áp Analog 0–3.3V (nguồn nuôi 5V), giắc 3 pin XH2.54 (S, +, -). Chưa có ảnh chụp thực tế trong thư mục ảnh linh kiện.',
-    voltage: 'Nguồn 5VDC · Tín hiệu Analog 0–3.3V',
-    current: '< 5 mA',
-    interfaceType: 'Analog Output (ADC1: A0=IO35, A1=IO34)',
-    specs: [
-      'Cảm biến quang trở LDR tuyến tính theo cường độ sáng',
-      'Điện áp ngõ ra giới hạn 0–3.3V tương thích ESP32 ADC 12-bit (0–4095)',
-      'Khuyên cắm vào A0 (IO35) và A1 (IO34) thuộc khối ADC1 trên MKE-B03',
-    ],
-    pinoutTable: [
-      { pin: 'S (OUT)', functionName: 'Tín hiệu Analog', esp32Gpio: 'IO35 (A0) / IO34 (A1)', voltage: '0–3.3V', note: 'Đọc bằng analogRead()' },
-      { pin: '+ (VCC)', functionName: 'Nguồn cấp', voltage: '5V', note: 'Lấy từ EX-5V trên MKE-B03' },
-      { pin: '- (GND)', functionName: 'Mass', voltage: '0V', note: 'Nối GND chung' },
-    ],
-    libraries: ['Arduino.h (analogRead)'],
-    usageGuide: [
-      'Đọc trung bình 8–10 mẫu để giảm nhiễu ADC trên ESP32.',
-      'Hiệu chỉnh ngưỡng darkThreshold theo giá trị đo thực tế của phòng/vườn.',
-    ],
-    datasheetNotes:
-      'CHƯA CÓ ẢNH THỰC TẾ TRONG THƯ MỤC ẢNH LINH KIỆN — hiển thị sơ đồ pinout kỹ thuật, không dùng ảnh thay thế.',
-    images: {
-      sourceDirNote: 'Chưa có thư mục ảnh MKE-S02 trong ảnh linh kiện',
-      cadStatus: 'REFERENCE-BASED MODEL / NOT VERIFIED CAD',
-      missingNotes: ['Chưa có ảnh mặt trước, mặt sau và ảnh thực tế của MKE-S02'],
-    },
-    width: 108,
-    height: 86,
-    pins: [
-      { id: 'sig', label: 'S(AO)', role: 'ADC_INPUT', voltage: '3.3V', direction: 'OUT', required: true, rx: 0.22, ry: 0.94 },
-      { id: 'vcc', label: 'VCC(5V)', role: 'VCC_5V', voltage: '5V', direction: 'PWR', required: true, rx: 0.5, ry: 0.94 },
-      { id: 'gnd', label: 'GND', role: 'GND', voltage: '0V', direction: 'PWR', required: true, rx: 0.78, ry: 0.94 },
     ],
   },
   {
@@ -688,6 +665,49 @@ export const CLASSIC_COMPONENTS: HardwareComponent[] = [
     ],
   },
   {
+    id: 'dht22',
+    type: 'dht22',
+    model: 'DHT22 / AM2302 Digital Sensor',
+    name: 'Cảm biến nhiệt độ độ ẩm DHT22',
+    manufacturer: 'Aosong (AM2302 Breakout)',
+    category: 'Cảm biến',
+    isRealProjectPart: false,
+    summary:
+      'Cảm biến nhiệt độ và độ ẩm kỹ thuật số giao tiếp 1-Wire (Single-Bus), nguồn 3.3V–5V, 3 chân VCC / DATA / GND (khuyên dùng trở kéo lên 4.7k–10kΩ nếu dùng cảm biến rời không có PCB).',
+    voltage: '3.3V – 5V (khuyên dùng 3.3V với ESP32)',
+    current: '1 – 2.5 mA (đo) / 40 µA (chờ)',
+    interfaceType: '1-Wire Digital (GPIO hai chiều, tránh IO34/IO35)',
+    specs: [
+      'Dải đo nhiệt độ: -40°C đến 80°C (±0.5°C)',
+      'Dải đo độ ẩm: 0% đến 100% RH (±2–5% RH)',
+      'Giao tiếp 1-Wire DATA cần chân GPIO hai chiều (OUTPUT xung khởi động + INPUT đọc bit)',
+      'Không nối chân DATA vào IO34/IO35 (Input-only) hoặc GPIO 6–11 (Flash)',
+    ],
+    pinoutTable: [
+      { pin: 'VCC', functionName: 'Nguồn cấp', voltage: '3.3V (hoặc 5V)', note: 'Cấp 3.3V để mức logic DATA an toàn cho ESP32' },
+      { pin: 'DATA', functionName: 'Dữ liệu 1-Wire', esp32Gpio: 'IO16 / IO17 / IO13 / IO33', voltage: '3.3V', note: 'GPIO hai chiều; không dùng IO34/IO35' },
+      { pin: 'GND', functionName: 'Mass', voltage: '0V', note: 'Nối GND chung với ESP32' },
+    ],
+    libraries: ['DHT.h (Adafruit)', 'Adafruit_Sensor.h'],
+    usageGuide: [
+      'Cấp VCC từ 3V3 của Vietduino ESP32 để điện áp chân DATA không vượt quá 3.3V.',
+      'Chu kỳ lấy mẫu tối thiểu 2 giây giữa hai lần đọc DHT22.',
+    ],
+    datasheetNotes:
+      'Linh kiện cảm biến chuẩn mở rộng trong PDUAV-LAB (chưa có ảnh chụp thực tế trong bộ ảnh vườn hoa cúc).',
+    images: {
+      sourceDirNote: 'Built-in PDUAV-LAB (không thay thế ảnh thực tế dự án)',
+      cadStatus: 'REFERENCE-BASED MODEL / NOT VERIFIED CAD',
+    },
+    width: 112,
+    height: 90,
+    pins: [
+      { id: 'vcc', label: 'VCC', role: 'VCC_3V3', voltage: '3.3V', direction: 'PWR', required: true, rx: 0.22, ry: 0.94 },
+      { id: 'data', label: 'DATA', role: 'GPIO', voltage: '3.3V', direction: 'BIDIR', required: true, rx: 0.5, ry: 0.94 },
+      { id: 'gnd', label: 'GND', role: 'GND', voltage: '0V', direction: 'PWR', required: true, rx: 0.78, ry: 0.94 },
+    ],
+  },
+  {
     id: 'switch',
     type: 'switch',
     model: 'AC/DC Lamp Load',
@@ -713,6 +733,12 @@ export const CLASSIC_COMPONENTS: HardwareComponent[] = [
     ],
   },
 ]
+
+export const REAL_HARDWARE_COMPONENTS: HardwareComponent[] =
+  RAW_REAL_HARDWARE_COMPONENTS.map((comp) => ({
+    ...comp,
+    images: resolveImages(comp.images),
+  }))
 
 export const DEFAULT_HARDWARE_CATALOG: HardwareComponent[] = [
   ...REAL_HARDWARE_COMPONENTS,

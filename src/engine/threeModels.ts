@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { HardwareProfile } from '../types/lab'
+import { assetUrl } from '../utils/assetUrl'
 
 export type View3DMode = 'assembly' | 'component' | 'pcb' | 'render' | 'exploded'
 
@@ -664,17 +665,531 @@ export function buildMkeM05Relay(
   return g
 }
 
+export function buildPhotoExtrudedBoard(
+  frontUrl: string,
+  backUrl: string | undefined,
+  bw: number,
+  bd: number,
+  bh: number,
+  edgeColor: string,
+  onTextureReady?: () => void,
+): THREE.Group {
+  const g = new THREE.Group()
+  const loader = new THREE.TextureLoader()
+
+  const loadTex = (url: string) => {
+    const tex = loader.load(url, () => onTextureReady?.())
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 8
+    return tex
+  }
+
+  const edgeMat = new THREE.MeshStandardMaterial({
+    color: edgeColor,
+    roughness: 0.48,
+    metalness: 0.15,
+  })
+  const topMat = new THREE.MeshStandardMaterial({
+    map: loadTex(frontUrl),
+    roughness: 0.42,
+    metalness: 0.08,
+  })
+  const botMat = backUrl
+    ? new THREE.MeshStandardMaterial({
+        map: loadTex(backUrl),
+        roughness: 0.48,
+        metalness: 0.08,
+      })
+    : edgeMat
+
+  // Main 3D FR-4 slab with real front & back hardware photography mapped onto top & bottom faces
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), [
+    edgeMat,
+    edgeMat,
+    topMat,
+    botMat,
+    edgeMat,
+    edgeMat,
+  ])
+  slab.position.y = bh / 2
+  g.add(slab)
+
+  // Gold ENIG corner mounting rings + drill holes for authentic Altium 3D look
+  const ringGeo = new THREE.RingGeometry(0.08, 0.15, 20)
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: '#d4a843',
+    metalness: 0.85,
+    roughness: 0.25,
+    side: THREE.DoubleSide,
+  })
+  const holeGeo = new THREE.CylinderGeometry(0.075, 0.075, bh + 0.012, 16)
+  const holeMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 })
+  const ox = bw / 2 - 0.24
+  const oz = bd / 2 - 0.24
+  for (const [hx, hz] of [
+    [-ox, -oz],
+    [ox, -oz],
+    [-ox, oz],
+    [ox, oz],
+  ]) {
+    const ring = new THREE.Mesh(ringGeo, ringMat)
+    ring.rotation.x = -Math.PI / 2
+    ring.position.set(hx, bh + 0.004, hz)
+    g.add(ring)
+    const hole = new THREE.Mesh(holeGeo, holeMat)
+    hole.position.set(hx, bh / 2, hz)
+    g.add(hole)
+  }
+
+  return g
+}
+
+function buildAltiumCarrierPcb(): THREE.Group {
+  const g = new THREE.Group()
+  const bw = 12.6
+  const bd = 8.8
+  const bh = 0.16
+
+  // World (x, z) -> Canvas (u, v) mapping helper
+  const cw = 2048
+  const ch = 1430
+  const toU = (x: number) => ((x + bw / 2) / bw) * cw
+  const toV = (z: number) => ((z + bd / 2) / bd) * ch
+
+  const topTex = makeSilkscreenTexture(cw, ch, '#14335c', (ctx, w, h) => {
+    // Subtle copper ground-pour grid
+    ctx.strokeStyle = 'rgba(38, 86, 146, 0.35)'
+    ctx.lineWidth = 1
+    for (let x = 24; x < w; x += 32) {
+      ctx.beginPath()
+      ctx.moveTo(x, 18)
+      ctx.lineTo(x, h - 18)
+      ctx.stroke()
+    }
+    for (let y = 24; y < h; y += 32) {
+      ctx.beginPath()
+      ctx.moveTo(18, y)
+      ctx.lineTo(w - 18, y)
+      ctx.stroke()
+    }
+
+    // Board edge gold keepout frame
+    ctx.strokeStyle = '#d4a843'
+    ctx.lineWidth = 5
+    ctx.strokeRect(18, 18, w - 36, h - 36)
+
+    const drawTrace = (pts: Array<[number, number]>, width: number, color = '#2f6ea8') => {
+      ctx.strokeStyle = color
+      ctx.lineWidth = width
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.beginPath()
+      pts.forEach(([px, pz], idx) => {
+        if (idx === 0) ctx.moveTo(toU(px), toV(pz))
+        else ctx.lineTo(toU(px), toV(pz))
+      })
+      ctx.stroke()
+    }
+
+    const drawVia = (px: number, pz: number, r = 9) => {
+      const u = toU(px)
+      const v = toV(pz)
+      ctx.fillStyle = '#d9a941'
+      ctx.beginPath()
+      ctx.arc(u, v, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#0c1b30'
+      ctx.beginPath()
+      ctx.arc(u, v, r * 0.45, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    const drawCourtyard = (
+      cx: number,
+      cz: number,
+      mw: number,
+      md: number,
+      label: string,
+      sub: string,
+    ) => {
+      const u = toU(cx - mw / 2)
+      const v = toV(cz - md / 2)
+      const pw = (mw / bw) * w
+      const ph = (md / bd) * h
+      ctx.fillStyle = 'rgba(12, 32, 58, 0.55)'
+      ctx.fillRect(u, v, pw, ph)
+      ctx.strokeStyle = '#e2ecf5'
+      ctx.lineWidth = 3
+      ctx.strokeRect(u, v, pw, ph)
+      ctx.fillStyle = '#f8fafc'
+      ctx.font = 'bold 24px monospace'
+      ctx.fillText(label, u + 10, v - 10)
+      ctx.fillStyle = '#93c5fd'
+      ctx.font = '600 18px monospace'
+      ctx.fillText(sub, u + 10, v + ph + 22)
+    }
+
+    // --- 45° Altium-style Copper Traces ---
+    // 1. Power +5V wide bus (top-left J1 -> U3 RTC -> U2 LCD -> U1 ESP32 -> K1 Relay)
+    drawTrace(
+      [
+        [-5.6, -3.7],
+        [-4.6, -3.7],
+        [-4.6, -2.5],
+      ],
+      12,
+      '#3a82c4',
+    )
+    drawTrace(
+      [
+        [-4.6, -3.7],
+        [-0.8, -3.7],
+        [-0.8, -2.9],
+      ],
+      12,
+      '#3a82c4',
+    )
+    drawTrace(
+      [
+        [-2.7, -3.7],
+        [-2.7, -1.3],
+        [-2.1, -0.7],
+        [-2.1, 0.2],
+      ],
+      12,
+      '#3a82c4',
+    )
+    drawTrace(
+      [
+        [-2.1, 0.8],
+        [-1.3, 1.6],
+        [0.4, 1.6],
+        [0.4, 2.7],
+      ],
+      12,
+      '#3a82c4',
+    )
+
+    // 2. I2C Bus (SDA IO21 & SCL IO22 parallel pair with 45° miters)
+    for (const [offset, col] of [
+      [-0.14, '#3d85c6'],
+      [0.14, '#3474b0'],
+    ] as const) {
+      drawTrace(
+        [
+          [-1.5 + offset, -0.5],
+          [-1.5 + offset, -1.75 + offset],
+          [-0.8 + offset, -2.45 + offset],
+          [-0.8 + offset, -2.9],
+        ],
+        6,
+        col,
+      )
+      drawTrace(
+        [
+          [-1.5 + offset, -1.75 + offset],
+          [-3.7 + offset, -1.75 + offset],
+          [-4.4 + offset, -2.45 + offset],
+        ],
+        6,
+        col,
+      )
+      drawTrace(
+        [
+          [-2.8 + offset, 0.2 + offset],
+          [-3.6 + offset, 0.2 + offset],
+          [-4.3 + offset, 0.5 + offset],
+        ],
+        6,
+        col,
+      )
+      drawTrace(
+        [
+          [-3.6 + offset, 0.2 + offset],
+          [-3.6 + offset, 2.1 + offset],
+          [-4.3 + offset, 2.55 + offset],
+        ],
+        6,
+        col,
+      )
+    }
+
+    // 3. 8-track Keypad Bus (ESP32 IO13..IO23 -> SW1 Keypad 4x4)
+    for (let i = 0; i < 8; i++) {
+      const z0 = -0.55 + i * 0.18
+      const xBend = 1.15 + i * 0.14
+      const z1 = -1.75 + (i - 3.5) * 0.16
+      drawTrace(
+        [
+          [0.0, z0],
+          [xBend, z0],
+          [xBend + 0.55, z1],
+          [2.7, z1],
+        ],
+        5,
+        i < 4 ? '#3c80be' : '#4a90d2',
+      )
+      drawVia(xBend, z0, 7)
+    }
+
+    // 4. Relay GPIO18 control trace (U1 -> K1) + NO switched load bus (K1 -> D1 & D2 LEDs)
+    drawTrace(
+      [
+        [-0.3, 0.8],
+        [0.1, 1.2],
+        [0.1, 2.55],
+        [0.5, 2.75],
+      ],
+      8,
+      '#4ea1f0',
+    )
+    drawTrace(
+      [
+        [1.55, 2.75],
+        [2.55, 2.75],
+        [2.95, 1.85],
+        [3.65, 1.85],
+      ],
+      11,
+      '#d9a941',
+    )
+    drawTrace(
+      [
+        [2.55, 2.75],
+        [2.95, 3.25],
+        [3.65, 3.25],
+      ],
+      11,
+      '#d9a941',
+    )
+
+    // Gold vias at key junctions
+    for (const [vx, vz] of [
+      [-4.6, -3.7],
+      [-2.7, -3.7],
+      [-1.5, -1.75],
+      [-3.6, 0.2],
+      [0.1, 1.2],
+      [2.55, 2.75],
+      [-5.2, 0.5],
+      [-5.2, 2.55],
+      [4.9, 1.85],
+      [4.9, 3.25],
+    ]) {
+      drawVia(vx, vz, 10)
+    }
+
+    // Component courtyards + silkscreen labels
+    drawCourtyard(-1.5, 0.15, 3.3, 2.5, 'U1 · VIETDUINO ESP32', 'IO21/22 I2C · IO18 RELAY')
+    drawCourtyard(-0.8, -2.95, 4.7, 1.65, 'U2 · LCD2004 I2C', 'ADDR 0x27 · 5V')
+    drawCourtyard(-4.65, -2.55, 1.7, 1.45, 'U3 · RTC', '0x68 · CR2032')
+    drawCourtyard(-4.7, 0.5, 1.5, 1.15, 'U4 · BH1750 #1', '0x23 (ADD=GND)')
+    drawCourtyard(-4.7, 2.55, 1.5, 1.15, 'U5 · BH1750 #2', '0x5C (ADD=3V3)')
+    drawCourtyard(3.85, -1.75, 2.7, 2.8, 'SW1 · KEYPAD 4×4', 'IO13,14,27,26 / 25,33,32,23')
+    drawCourtyard(0.75, 2.75, 2.1, 1.55, 'K1 · RELAY 5V', 'GPIO18 · COM/NO')
+    drawCourtyard(3.85, 1.85, 1.7, 1.0, 'D1 · LED 5V #1', 'SYNC NO')
+    drawCourtyard(3.85, 3.25, 1.7, 1.0, 'D2 · LED 5V #2', 'SYNC NO')
+
+    // Board silkscreen title block bottom-left
+    ctx.fillStyle = '#f8fafc'
+    ctx.font = 'bold 26px monospace'
+    ctx.fillText('PDUAV-ESP32-IOT CARRIER PCB · REV 2.0', 55, h - 42)
+    ctx.fillStyle = '#d4a843'
+    ctx.font = 'bold 20px monospace'
+    ctx.fillText('2-LAYER FR4 · ENIG GOLD · 126×88mm', w - 470, h - 42)
+  })
+
+  const pcbMesh = createBoardMesh(bw, bd, bh, '#0f2744', topTex)
+  pcbMesh.position.y = bh / 2
+  g.add(pcbMesh)
+
+  // 4 Gold ENIG M3 corner mounting holes
+  const ringGeo = new THREE.RingGeometry(0.16, 0.28, 24)
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: '#d9a941',
+    metalness: 0.88,
+    roughness: 0.22,
+    side: THREE.DoubleSide,
+  })
+  const holeGeo = new THREE.CylinderGeometry(0.15, 0.15, bh + 0.02, 20)
+  const holeMat = new THREE.MeshStandardMaterial({ color: '#09111c', roughness: 0.9 })
+  for (const [mx, mz] of [
+    [-bw / 2 + 0.42, -bd / 2 + 0.42],
+    [bw / 2 - 0.42, -bd / 2 + 0.42],
+    [-bw / 2 + 0.42, bd / 2 - 0.42],
+    [bw / 2 - 0.42, bd / 2 - 0.42],
+  ]) {
+    const ring = new THREE.Mesh(ringGeo, ringMat)
+    ring.rotation.x = -Math.PI / 2
+    ring.position.set(mx, bh + 0.004, mz)
+    g.add(ring)
+    const hole = new THREE.Mesh(holeGeo, holeMat)
+    hole.position.set(mx, bh / 2, mz)
+    g.add(hole)
+  }
+
+  // 3D Gold-capped SMD decoupling capacitors (Altium visual signature!)
+  const capBodyGeo = new THREE.BoxGeometry(0.18, 0.09, 0.11)
+  const capBodyMat = new THREE.MeshStandardMaterial({ color: '#b47b34', roughness: 0.45 })
+  const capEndGeo = new THREE.BoxGeometry(0.04, 0.095, 0.115)
+  const capEndMat = new THREE.MeshStandardMaterial({ color: '#e2c16b', metalness: 0.85, roughness: 0.22 })
+  for (const [cx, cz] of [
+    [-3.45, -3.55],
+    [-3.15, -3.55],
+    [-3.45, -2.55],
+    [-2.4, -1.4],
+    [-2.1, -1.4],
+    [-0.1, 1.5],
+    [0.2, 1.5],
+    [2.35, 2.25],
+    [2.35, 3.25],
+    [1.65, -2.4],
+    [1.65, -2.1],
+  ]) {
+    const body = new THREE.Mesh(capBodyGeo, capBodyMat)
+    body.position.set(cx, bh + 0.045, cz)
+    g.add(body)
+    for (const s of [-0.08, 0.08]) {
+      const end = new THREE.Mesh(capEndGeo, capEndMat)
+      end.position.set(cx + s, bh + 0.047, cz)
+      g.add(end)
+    }
+  }
+
+  // 3D Green 2-pin 5V DC Screw Power Terminal (J1) at top-left
+  const term = new THREE.Mesh(
+    new THREE.BoxGeometry(0.75, 0.42, 0.48),
+    new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.45 }),
+  )
+  term.position.set(-5.55, bh + 0.21, -3.75)
+  g.add(term)
+  for (const sx of [-0.18, 0.18]) {
+    const screw = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.1, 0.06, 12),
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.85, roughness: 0.22 }),
+    )
+    screw.position.set(-5.55 + sx, bh + 0.44, -3.75)
+    g.add(screw)
+  }
+
+  // 3D Female Pin Socket Headers on Carrier PCB under modules
+  const sockMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.55 })
+  for (const [sx, sz, sw, sd] of [
+    [-1.5, -0.82, 2.6, 0.16],
+    [-1.5, 1.12, 2.6, 0.16],
+    [-4.65, -1.9, 0.85, 0.16],
+    [-4.7, 0.0, 0.95, 0.16],
+    [-4.7, 2.05, 0.95, 0.16],
+    [2.75, -1.75, 0.16, 1.6],
+  ]) {
+    const sock = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.14, sd), sockMat)
+    sock.position.set(sx, bh + 0.07, sz)
+    g.add(sock)
+  }
+
+  return g
+}
+
 export function buildSceneObjects(
   scene: THREE.Scene,
   mode: View3DMode,
   componentTarget: ComponentTarget,
-  profile: HardwareProfile,
+  _profile: HardwareProfile,
+  onTextureReady?: () => void,
 ): DynamicRefs {
   const refs: DynamicRefs = { peripherals: [] }
   const root = new THREE.Group()
   scene.add(root)
 
   if (mode === 'component') {
+    const photoSpecs: Partial<
+      Record<
+        ComponentTarget,
+        { front: string; back?: string; w: number; d: number; h: number; edge: string }
+      >
+    > = {
+      vietduino_esp32: {
+        front: assetUrl('hardware/esp32/real-front.jpg'),
+        back: assetUrl('hardware/esp32/real-back.jpg'),
+        w: 4.2,
+        d: 3.1,
+        h: 0.16,
+        edge: '#14532d',
+      },
+      mke_b03: {
+        front: assetUrl('hardware/mke-b03/real-front.jpg'),
+        back: assetUrl('hardware/mke-b03/real-back.jpg'),
+        w: 4.2,
+        d: 3.1,
+        h: 0.16,
+        edge: '#0f172a',
+      },
+      bh1750: {
+        front: assetUrl('hardware/bh1750/real-front.jpg'),
+        back: assetUrl('hardware/bh1750/real-back.jpg'),
+        w: 2.6,
+        d: 2.0,
+        h: 0.14,
+        edge: '#1e3a8a',
+      },
+      mke_m09: {
+        front: assetUrl('hardware/mke-m09/real-front.jpg'),
+        back: assetUrl('hardware/mke-m09/real-back.jpg'),
+        w: 2.8,
+        d: 2.3,
+        h: 0.14,
+        edge: '#0f172a',
+      },
+      lcd2004: {
+        front: assetUrl('hardware/lcd2004/real-front.jpg'),
+        back: assetUrl('hardware/lcd2004/real-back.jpg'),
+        w: 5.2,
+        d: 3.1,
+        h: 0.24,
+        edge: '#14532d',
+      },
+      keypad4x4: {
+        front: assetUrl('hardware/keypad4x4/real-front.jpg'),
+        back: assetUrl('hardware/keypad4x4/real-back.jpg'),
+        w: 3.4,
+        d: 3.6,
+        h: 0.16,
+        edge: '#1f2937',
+      },
+      mke_m01: {
+        front: assetUrl('hardware/mke-m01/real-front.jpg'),
+        back: assetUrl('hardware/mke-m01/real-back.jpg'),
+        w: 2.8,
+        d: 2.0,
+        h: 0.14,
+        edge: '#0f172a',
+      },
+      mke_m05: {
+        front: assetUrl('hardware/mke-m05/real-front.jpg'),
+        back: assetUrl('hardware/mke-m05/real-back.jpg'),
+        w: 3.2,
+        d: 2.2,
+        h: 0.16,
+        edge: '#1e3a8a',
+      },
+    }
+
+    const spec = photoSpecs[componentTarget]
+    if (spec) {
+      root.add(
+        buildPhotoExtrudedBoard(
+          spec.front,
+          spec.back,
+          spec.w,
+          spec.d,
+          spec.h,
+          spec.edge,
+          onTextureReady,
+        ),
+      )
+      return refs
+    }
+
     if (componentTarget === 'stack_esp32_b03') {
       const esp = buildVietduinoEsp32()
       const b03 = buildMkeB03Shield()
@@ -682,37 +1197,17 @@ export function buildSceneObjects(
       root.add(esp, b03)
       refs.esp32Group = esp
       refs.b03Group = b03
-    } else if (componentTarget === 'vietduino_esp32') {
+    } else {
       root.add(buildVietduinoEsp32())
-    } else if (componentTarget === 'mke_b03') {
-      root.add(buildMkeB03Shield())
-    } else if (componentTarget === 'bh1750') {
-      root.add(buildBh1750())
-    } else if (componentTarget === 'mke_s02') {
-      root.add(buildMkeS02())
-    } else if (componentTarget === 'mke_m09') {
-      root.add(buildMkeM09Rtc())
-    } else if (componentTarget === 'lcd2004') {
-      root.add(buildLcd2004(refs))
-    } else if (componentTarget === 'keypad4x4') {
-      root.add(buildKeypad4x4())
-    } else if (componentTarget === 'mke_m01') {
-      root.add(buildMkeM01Led(refs, 1))
-    } else if (componentTarget === 'mke_m05') {
-      root.add(buildMkeM05Relay(refs, 1))
     }
     return refs
   }
 
-  // Full System Assembly
-  const esp = buildVietduinoEsp32()
-  const b03 = buildMkeB03Shield()
-  b03.position.y = 0.84
-  root.add(esp, b03)
-  refs.esp32Group = esp
-  refs.b03Group = b03
+  // Unified Altium-style 3D Carrier PCB with all 9 real modules mounted cleanly (ZERO flying wires!)
+  const carrierPcb = buildAltiumCarrierPcb()
+  root.add(carrierPcb)
 
-  const addPeri = (
+  const addModuleOnPcb = (
     group: THREE.Group,
     pos: [number, number, number],
     explodeVec: [number, number, number],
@@ -727,59 +1222,49 @@ export function buildSceneObjects(
     })
   }
 
-  addPeri(buildMkeM09Rtc(), [-4.1, 0.2, -2.0], [-1.3, 0.35, -0.6])
+  // U1: Vietduino ESP32 mounted on carrier header sockets
+  const esp = buildVietduinoEsp32()
+  esp.scale.setScalar(0.84)
+  addModuleOnPcb(esp, [-1.5, 0.24, 0.15], [0, 1.35, 0])
+  refs.esp32Group = esp
 
-  if (profile === 'mkes02_led') {
-    addPeri(buildMkeS02(), [-4.4, 0.14, 0.4], [-1.4, 0.35, 0.2])
-    addPeri(buildMkeS02(), [-4.4, 0.14, 2.2], [-1.4, 0.35, 0.8])
-  } else {
-    addPeri(buildBh1750(), [-4.4, 0.14, 0.4], [-1.4, 0.35, 0.2])
-    addPeri(buildBh1750(), [-4.4, 0.14, 2.1], [-1.4, 0.35, 0.8])
-  }
+  // U2: LCD2004 I2C (0x27)
+  const lcd = buildLcd2004(refs)
+  lcd.scale.setScalar(0.92)
+  addModuleOnPcb(lcd, [-0.8, 0.22, -2.95], [0, 1.55, -0.45])
 
-  addPeri(buildLcd2004(refs), [0.1, 0.22, -3.55], [0, 0.6, -1.3])
-  addPeri(buildKeypad4x4(), [4.3, 0.14, -1.9], [1.3, 0.35, -0.6])
+  // U3: RTC DS1307 (0x68)
+  const rtc = buildMkeM09Rtc()
+  rtc.scale.setScalar(0.82)
+  addModuleOnPcb(rtc, [-4.65, 0.22, -2.55], [-0.45, 1.25, -0.35])
 
-  if (profile === 'mkes02_led') {
-    addPeri(buildMkeM01Led(refs, 1), [4.2, 0.14, 1.1], [1.3, 0.35, 0.3])
-    addPeri(buildMkeM01Led(refs, 2), [4.2, 0.14, 3.0], [1.3, 0.35, 0.9])
-  } else if (profile === 'hybrid') {
-    addPeri(buildMkeM05Relay(refs, 1), [4.2, 0.14, 1.1], [1.3, 0.35, 0.3])
-    addPeri(buildMkeM01Led(refs, 2), [4.2, 0.14, 3.1], [1.3, 0.35, 0.9])
-  } else {
-    addPeri(buildMkeM05Relay(refs, 1), [4.2, 0.14, 1.0], [1.3, 0.35, 0.3])
-    addPeri(buildMkeM05Relay(refs, 2), [4.2, 0.14, 3.4], [1.3, 0.35, 0.9])
-  }
+  // U4 & U5: 2× BH1750 (0x23 & 0x5C)
+  const bh1 = buildBh1750()
+  bh1.scale.setScalar(0.95)
+  addModuleOnPcb(bh1, [-4.7, 0.22, 0.5], [-0.5, 1.15, 0])
 
-  // Reference 3D bus wiring
-  const wiresGroup = new THREE.Group()
-  const wireSpecs: Array<{ from: [number, number, number]; to: [number, number, number]; color: string }> = [
-    { from: [-0.4, 0.96, -0.7], to: [-3.4, 0.25, -1.9], color: '#eab308' },
-    { from: [-0.4, 0.96, 0.4], to: [-3.8, 0.25, 0.5], color: '#22c55e' },
-    { from: [0.0, 0.96, -0.9], to: [0.1, 0.25, -2.4], color: '#ef4444' },
-    { from: [0.85, 0.96, 0.4], to: [3.5, 0.25, 1.1], color: '#3b82f6' },
-    { from: [0.85, 0.96, -0.5], to: [3.0, 0.25, -1.8], color: '#a855f7' },
-  ]
-  for (const ws of wireSpecs) {
-    const mid: [number, number, number] = [
-      (ws.from[0] + ws.to[0]) * 0.5,
-      Math.max(ws.from[1], ws.to[1]) + 0.55,
-      (ws.from[2] + ws.to[2]) * 0.5,
-    ]
-    const curve = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(...ws.from),
-      new THREE.Vector3(...mid),
-      new THREE.Vector3(...ws.to),
-    )
-    wiresGroup.add(
-      new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 18, 0.04, 8, false),
-        new THREE.MeshStandardMaterial({ color: ws.color }),
-      ),
-    )
-  }
-  root.add(wiresGroup)
-  refs.wiresGroup = wiresGroup
+  const bh2 = buildBh1750()
+  bh2.scale.setScalar(0.95)
+  addModuleOnPcb(bh2, [-4.7, 0.22, 2.55], [-0.5, 1.15, 0.3])
+
+  // SW1: Keypad 4×4
+  const kp = buildKeypad4x4()
+  kp.scale.setScalar(0.88)
+  addModuleOnPcb(kp, [3.85, 0.22, -1.75], [0.55, 1.35, -0.35])
+
+  // K1: 1× Module Relay 5V (GPIO18)
+  const relay = buildMkeM05Relay(refs, 1)
+  relay.scale.setScalar(0.86)
+  addModuleOnPcb(relay, [0.75, 0.22, 2.75], [0, 1.2, 0.4])
+
+  // D1 & D2: 2× Module LED 5V (Synchronized via Relay NO)
+  const led1 = buildMkeM01Led(refs, 1)
+  led1.scale.setScalar(0.78)
+  addModuleOnPcb(led1, [3.85, 0.22, 1.85], [0.5, 1.15, 0.15])
+
+  const led2 = buildMkeM01Led(refs, 2)
+  led2.scale.setScalar(0.78)
+  addModuleOnPcb(led2, [3.85, 0.22, 3.25], [0.5, 1.15, 0.45])
 
   return refs
 }

@@ -7,32 +7,52 @@ import type {
 } from 'react'
 import * as THREE from 'three'
 import {
+  AlertCircle,
   AlertTriangle,
+  AlignHorizontalJustifyCenter,
   Box,
   Cable,
   Camera,
+  CheckCircle2,
   CircleDot,
+  Code2,
+  Copy,
   Crosshair,
   Eye,
+  FilePlus2,
+  FolderOpen,
   Grid3X3,
   Info,
+  Layers,
   Link2,
   MousePointer2,
   Move3D,
   Palette,
+  Pause,
+  Play,
+  Redo2,
   RotateCcw,
   RotateCw,
+  Save,
   Search,
+  ShieldCheck,
+  Sparkles,
   Trash2,
+  Undo2,
   XCircle,
 } from 'lucide-react'
+import { AutoCircuitModal } from './AutoCircuitModal'
 import type {
   HardwareComponent,
   Part3DTransform,
   PinRole,
   PlacedPart,
+  ProjectBundle,
+  SimulationState,
   Wire,
+  WireDisplayStyle,
 } from '../types/lab'
+import { runCircuitErc } from '../engine/erc'
 import type {
   PinAnchorConfidence,
   PinAnchorSource,
@@ -69,11 +89,71 @@ import {
 import './threeBuilder.css'
 
 interface CircuitBuilder3DProps {
+  sim: SimulationState
+  projectName: string
   catalog: HardwareComponent[]
   parts: PlacedPart[]
   setParts: Dispatch<SetStateAction<PlacedPart[]>>
   wires: Wire[]
   setWires: Dispatch<SetStateAction<Wire[]>>
+  onNewProject: () => void
+  onSaveProject: () => void
+  onLoadProjectBundle: (bundle: ProjectBundle) => void
+  onLoadPreset: () => void
+  onToggleRun: () => void
+  onGenerateCodeFromCircuit: () => void
+}
+
+const BUILDER_CATEGORIES = [
+  'Vi điều khiển',
+  'Board phát triển',
+  'Module cảm biến',
+  'Module đầu ra',
+  'Hiển thị',
+  'Nguồn điện',
+  'Công tắc và nút nhấn',
+  'Linh kiện điện tử cơ bản',
+  'Module giao tiếp',
+] as const
+
+function mapComponentToBuilderCategory(component: HardwareComponent): string {
+  const t = component.type
+  if (t === 'vietduino_esp32' || t === 'arduino' || t === 'esp32' || t === 'stm32') {
+    return 'Vi điều khiển'
+  }
+  if (t === 'mke_b03' || t === 'breadboard') return 'Board phát triển'
+  if (t === 'bh1750' || t === 'mke_s02' || t === 'mke_m09' || t === 'sensor') {
+    return 'Module cảm biến'
+  }
+  if (t === 'mke_m01' || t === 'mke_m05' || t === 'led') return 'Module đầu ra'
+  if (t === 'lcd2004_i2c') return 'Hiển thị'
+  if (t === 'battery') return 'Nguồn điện'
+  if (t === 'keypad4x4' || t === 'button' || t === 'switch') return 'Công tắc và nút nhấn'
+  if (t === 'resistor' || t === 'capacitor' || t === 'diode' || t === 'pot') {
+    return 'Linh kiện điện tử cơ bản'
+  }
+  if (component.category === 'Cảm biến') return 'Module cảm biến'
+  if (component.category === 'Hiển thị & Nhập liệu') return 'Hiển thị'
+  if (component.category === 'Đóng cắt & Chiếu sáng') return 'Module đầu ra'
+  if (component.category === 'Nguồn') return 'Nguồn điện'
+  return 'Module giao tiếp'
+}
+
+interface HistorySnapshot {
+  parts: PlacedPart[]
+  wires: Wire[]
+}
+
+function cloneSnapshot(parts: PlacedPart[], wires: Wire[]): HistorySnapshot {
+  return {
+    parts: parts.map((p) => ({ ...p, pos3d: p.pos3d ? { ...p.pos3d } : undefined })),
+    wires: wires.map((w) => ({
+      ...w,
+      a: { ...w.a },
+      b: { ...w.b },
+      bends: w.bends?.map((b) => ({ ...b })),
+    })),
+  }
 }
 
 type BuilderTool = 'select' | 'move' | 'rotate' | 'wire'
@@ -115,6 +195,9 @@ interface BuilderInteraction {
   startRotation: number
   rotationAccumulator: number
   keepSelection: boolean
+  groupStartPositions?: Map<number, { x: number; z: number }>
+  dragOriginX?: number
+  dragOriginZ?: number
 }
 
 type DisposableObject = THREE.Object3D & {
@@ -192,11 +275,19 @@ function capturePointer(element: HTMLElement, pointerId: number): void {
 }
 
 export function CircuitBuilder3D({
+  sim,
+  projectName,
   catalog,
   parts,
   setParts,
   wires,
   setWires,
+  onNewProject,
+  onSaveProject,
+  onLoadProjectBundle,
+  onLoadPreset,
+  onToggleRun,
+  onGenerateCodeFromCircuit,
 }: CircuitBuilder3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
@@ -214,13 +305,20 @@ export function CircuitBuilder3D({
   const wiresRef = useRef(wires)
   const catalogRef = useRef(catalog)
   const selectedRef = useRef<number | null>(null)
+  const selectedIdsRef = useRef<number[]>([])
   const selectedWireRef = useRef<number | null>(null)
   const pendingPinRef = useRef<PinMarkerData | null>(null)
   const wireColorRef = useRef(DEFAULT_BUILDER_WIRE_COLOR)
+  const wireStyleRef = useRef<WireDisplayStyle>('curve3d')
+  const wireArchRef = useRef<number>(0.75)
   const toolRef = useRef<BuilderTool>('select')
   const snapRef = useRef(true)
   const showPinsRef = useRef(false)
   const dragTypeRef = useRef<string | null>(null)
+  const historyRef = useRef<{ past: HistorySnapshot[]; future: HistorySnapshot[] }>({
+    past: [],
+    future: [],
+  })
 
   const orbitRef = useRef({
     theta: 0.72,
@@ -248,17 +346,74 @@ export function CircuitBuilder3D({
   const [snapEnabled, setSnapEnabled] = useState(true)
   const [showAllPins, setShowAllPins] = useState(false)
   const [selectedPartId, setSelectedPartId] = useState<number | null>(null)
+  const [selectedPartIds, setSelectedPartIds] = useState<number[]>([])
   const [selectedWireId, setSelectedWireId] = useState<number | null>(null)
   const [selectedPinRows, setSelectedPinRows] = useState<SelectedPinRow[]>([])
   const [pendingPin, setPendingPin] = useState<PinMarkerData | null>(null)
   const [wireColor, setWireColor] = useState(DEFAULT_BUILDER_WIRE_COLOR)
+  const [wireStyle, setWireStyle] = useState<WireDisplayStyle>('curve3d')
+  const [wireArchHeight, setWireArchHeight] = useState<number>(0.75)
   const [search, setSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL')
+  const [showErcDrawer, setShowErcDrawer] = useState<boolean>(false)
+  const [showAutoDesign, setShowAutoDesign] = useState<boolean>(false)
+  const [leftCollapsed, setLeftCollapsed] = useState(false)
+  const [rightCollapsed, setRightCollapsed] = useState(false)
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
   const [hoveredPin, setHoveredPin] = useState<{
     x: number
     y: number
     data: PinMarkerData
   } | null>(null)
   const [notice, setNotice] = useState('')
+
+  const ercIssues = useMemo(
+    () => runCircuitErc(catalog, parts, wires),
+    [catalog, parts, wires],
+  )
+  const ercErrorCount = useMemo(
+    () => ercIssues.filter((issue) => issue.severity === 'error').length,
+    [ercIssues],
+  )
+  const ercWarnCount = useMemo(
+    () => ercIssues.filter((issue) => issue.severity === 'warning').length,
+    [ercIssues],
+  )
+
+  const pushHistory = useCallback(() => {
+    const snap = cloneSnapshot(partsRef.current, wiresRef.current)
+    historyRef.current.past = [...historyRef.current.past.slice(-39), snap]
+    historyRef.current.future = []
+    setCanUndo(true)
+    setCanRedo(false)
+  }, [])
+
+  const undo = useCallback(() => {
+    const prev = historyRef.current.past.pop()
+    if (!prev) return
+    historyRef.current.future.push(cloneSnapshot(partsRef.current, wiresRef.current))
+    partsRef.current = prev.parts
+    wiresRef.current = prev.wires
+    setParts(prev.parts)
+    setWires(prev.wires)
+    setCanUndo(historyRef.current.past.length > 0)
+    setCanRedo(true)
+    setNotice('Đã hoàn tác (Undo)')
+  }, [setParts, setWires])
+
+  const redo = useCallback(() => {
+    const next = historyRef.current.future.pop()
+    if (!next) return
+    historyRef.current.past.push(cloneSnapshot(partsRef.current, wiresRef.current))
+    partsRef.current = next.parts
+    wiresRef.current = next.wires
+    setParts(next.parts)
+    setWires(next.wires)
+    setCanUndo(true)
+    setCanRedo(historyRef.current.future.length > 0)
+    setNotice('Đã làm lại (Redo)')
+  }, [setParts, setWires])
 
   const markDirty = useCallback(() => {
     dirtyRef.current = true
@@ -404,16 +559,31 @@ export function CircuitBuilder3D({
   }, [refreshSelectionHelper, refreshWireSelectionHelper, rebuildPinMarkers])
 
   const selectPart = useCallback(
-    (partId: number | null) => {
-      selectedRef.current = partId
-      setSelectedPartId(partId)
-      if (partId !== null) {
+    (partId: number | null, additive = false) => {
+      let nextIds: number[]
+      if (partId === null) {
+        nextIds = []
+      } else if (additive) {
+        nextIds = selectedIdsRef.current.includes(partId)
+          ? selectedIdsRef.current.filter((id) => id !== partId)
+          : [...selectedIdsRef.current, partId]
+      } else {
+        nextIds = [partId]
+      }
+
+      const primaryId = nextIds.length > 0 ? nextIds[nextIds.length - 1] : null
+      selectedIdsRef.current = nextIds
+      setSelectedPartIds(nextIds)
+      selectedRef.current = primaryId
+      setSelectedPartId(primaryId)
+
+      if (primaryId !== null) {
         selectedWireRef.current = null
         setSelectedWireId(null)
       }
 
       const circuit = circuitRef.current
-      const entry = partId === null || !circuit ? null : circuit.getPartEntry(partId)
+      const entry = primaryId === null || !circuit ? null : circuit.getPartEntry(primaryId)
       const component = entry
         ? findCatalogComponent(catalogRef.current, entry.part.type)
         : undefined
@@ -447,12 +617,22 @@ export function CircuitBuilder3D({
       setSelectedWireId(wireId)
       if (wireId !== null) {
         selectedRef.current = null
+        selectedIdsRef.current = []
         setSelectedPartId(null)
+        setSelectedPartIds([])
         setSelectedPinRows([])
         const wire = wiresRef.current.find((item) => item.id === wireId)
         if (wire?.color) {
           wireColorRef.current = wire.color
           setWireColor(wire.color)
+        }
+        if (wire?.style) {
+          wireStyleRef.current = wire.style
+          setWireStyle(wire.style)
+        }
+        if (typeof wire?.archHeight === 'number') {
+          wireArchRef.current = wire.archHeight
+          setWireArchHeight(wire.archHeight)
         }
       }
       refreshVisuals()
@@ -472,13 +652,14 @@ export function CircuitBuilder3D({
 
   const deleteWireById = useCallback(
     (wireId: number) => {
+      pushHistory()
       wiresRef.current = wiresRef.current.filter((wire) => wire.id !== wireId)
       setWires((current) => current.filter((wire) => wire.id !== wireId))
       if (selectedWireRef.current === wireId) selectWire(null)
       else refreshVisuals()
       setNotice(`Đã xóa dây #${wireId}`)
     },
-    [refreshVisuals, selectWire, setWires],
+    [pushHistory, refreshVisuals, selectWire, setWires],
   )
 
   const changeWireColor = useCallback(
@@ -488,6 +669,7 @@ export function CircuitBuilder3D({
       const wireId = selectedWireRef.current
       if (wireId === null) return
 
+      pushHistory()
       wiresRef.current = wiresRef.current.map((wire) =>
         wire.id === wireId ? { ...wire, color } : wire,
       )
@@ -495,6 +677,42 @@ export function CircuitBuilder3D({
         current.map((wire) => (wire.id === wireId ? { ...wire, color } : wire)),
       )
       setNotice(`Đã đổi màu dây #${wireId}`)
+    },
+    [pushHistory, setWires],
+  )
+
+  const changeWireStyle = useCallback(
+    (style: WireDisplayStyle) => {
+      wireStyleRef.current = style
+      setWireStyle(style)
+      const wireId = selectedWireRef.current
+      if (wireId === null) return
+
+      pushHistory()
+      wiresRef.current = wiresRef.current.map((wire) =>
+        wire.id === wireId ? { ...wire, style } : wire,
+      )
+      setWires((current) =>
+        current.map((wire) => (wire.id === wireId ? { ...wire, style } : wire)),
+      )
+      setNotice(`Đã đổi kiểu đi dây #${wireId}: ${style}`)
+    },
+    [pushHistory, setWires],
+  )
+
+  const changeWireArchHeight = useCallback(
+    (archHeight: number) => {
+      wireArchRef.current = archHeight
+      setWireArchHeight(archHeight)
+      const wireId = selectedWireRef.current
+      if (wireId === null) return
+
+      wiresRef.current = wiresRef.current.map((wire) =>
+        wire.id === wireId ? { ...wire, archHeight } : wire,
+      )
+      setWires((current) =>
+        current.map((wire) => (wire.id === wireId ? { ...wire, archHeight } : wire)),
+      )
     },
     [setWires],
   )
@@ -533,6 +751,8 @@ export function CircuitBuilder3D({
 
       const preview = circuit.buildWireMesh(start, cursor, wireColorRef.current, {
         preview: true,
+        style: wireStyleRef.current,
+        archHeight: wireArchRef.current,
         wireId: pending.partId * 101 + pending.pinId.length,
       })
       preview.userData.pduavPreview = true
@@ -546,8 +766,6 @@ export function CircuitBuilder3D({
     (pin: PinMarkerData) => {
       const pending = pendingPinRef.current
       if (!pending) {
-        // Bắt đầu dây mới: bỏ chọn dây cũ để bảng màu áp dụng cho dây sắp tạo,
-        // tránh vô tình đổi màu dây đang chọn trước đó.
         if (selectedWireRef.current !== null) {
           selectedWireRef.current = null
           setSelectedWireId(null)
@@ -576,7 +794,7 @@ export function CircuitBuilder3D({
         return
       }
 
-      const wire = createBuilderWire({
+      const baseWire = createBuilderWire({
         id: getNextBuilderWireId(wiresRef.current),
         color: wireColorRef.current,
         catalog: catalogRef.current,
@@ -585,25 +803,43 @@ export function CircuitBuilder3D({
         partB,
         pinBId: pin.pinId,
       })
-      if (!wire) {
+      if (!baseWire) {
         setNotice('Không tạo được dây: chân chưa có anchor 3D hợp lệ.')
         return
       }
 
-      wiresRef.current = [...wiresRef.current, wire]
-      setWires((current) => [...current, wire])
+      const wire: Wire = {
+        ...baseWire,
+        style: wireStyleRef.current,
+        archHeight: wireArchRef.current,
+      }
+
+      pushHistory()
+      const nextWires = [...wiresRef.current, wire]
+      wiresRef.current = nextWires
+      setWires(nextWires)
       pendingPinRef.current = null
       setPendingPin(null)
       removeWirePreview()
       selectedWireRef.current = wire.id
       setSelectedWireId(wire.id)
       selectedRef.current = null
+      selectedIdsRef.current = []
       setSelectedPartId(null)
+      setSelectedPartIds([])
       setSelectedPinRows([])
       refreshVisuals()
-      setNotice(`Đã nối ${pending.label} → ${pin.label} bằng dây #${wire.id}`)
+
+      const immediateErc = runCircuitErc(catalogRef.current, partsRef.current, nextWires)
+      const firstErr = immediateErc.find((issue) => issue.severity === 'error')
+      if (firstErr) {
+        setShowErcDrawer(true)
+        setNotice(`CẢNH BÁO ERC (${firstErr.code}): ${firstErr.title}`)
+      } else {
+        setNotice(`Đã nối ${pending.label} → ${pin.label} bằng dây #${wire.id}`)
+      }
     },
-    [refreshVisuals, removeWirePreview, setWires],
+    [pushHistory, refreshVisuals, removeWirePreview, setWires],
   )
 
   const commitPartTransform = useCallback(
@@ -617,46 +853,237 @@ export function CircuitBuilder3D({
     [setParts],
   )
 
+  const commitGroupTransforms = useCallback(
+    (updates: Map<number, Part3DTransform>) => {
+      setParts((current) =>
+        current.map((part) => {
+          const next = updates.get(part.id)
+          return next ? applyBuilderTransformToPart(part, next) : part
+        }),
+      )
+    },
+    [setParts],
+  )
+
+  const updateSelectedTransformField = useCallback(
+    (field: 'x' | 'y' | 'z' | 'rotationY', value: number) => {
+      const partId = selectedRef.current
+      const circuit = circuitRef.current
+      if (partId === null || !circuit || !Number.isFinite(value)) return
+      const current = circuit.getPartTransform(partId)
+      if (!current) return
+
+      pushHistory()
+      const clamped =
+        field === 'x'
+          ? Math.min(TABLE_WIDTH / 2 - 1, Math.max(-TABLE_WIDTH / 2 + 1, value))
+          : field === 'z'
+            ? Math.min(TABLE_DEPTH / 2 - 1, Math.max(-TABLE_DEPTH / 2 + 1, value))
+            : field === 'y'
+              ? Math.min(5, Math.max(0, value))
+              : value
+      const next = normalizePart3DTransform({ ...current, [field]: clamped })
+      circuit.updatePartTransform(partId, next)
+      commitPartTransform(partId, next)
+      refreshVisuals()
+    },
+    [commitPartTransform, pushHistory, refreshVisuals],
+  )
+
   const rotatePartBy = useCallback(
     (partId: number, deltaDegrees: number) => {
       const circuit = circuitRef.current
       if (!circuit) return
-      const current = circuit.getPartTransform(partId)
-      if (!current) return
+      const targetIds = selectedIdsRef.current.includes(partId)
+        ? selectedIdsRef.current
+        : [partId]
+      pushHistory()
 
-      const raw = (current.rotationY ?? 0) + deltaDegrees
-      const rotationY = snapRef.current
-        ? Math.round(raw / SNAP_ROTATE_STEP) * SNAP_ROTATE_STEP
-        : raw
-      const next = normalizePart3DTransform({ ...current, rotationY })
-
-      circuit.rotatePart(partId, { rotationY })
-      commitPartTransform(partId, next)
+      const updates = new Map<number, Part3DTransform>()
+      for (const id of targetIds) {
+        const current = circuit.getPartTransform(id)
+        if (!current) continue
+        const raw = (current.rotationY ?? 0) + deltaDegrees
+        const rotationY = snapRef.current
+          ? Math.round(raw / SNAP_ROTATE_STEP) * SNAP_ROTATE_STEP
+          : raw
+        const next = normalizePart3DTransform({ ...current, rotationY })
+        circuit.rotatePart(id, { rotationY })
+        updates.set(id, next)
+      }
+      commitGroupTransforms(updates)
       refreshVisuals()
-      setNotice(`Đã xoay linh kiện #${partId} tới ${formatNumber(rotationY)}°`)
+      setNotice(`Đã xoay ${updates.size} linh kiện (${deltaDegrees > 0 ? '+' : ''}${deltaDegrees}°)`)
     },
-    [commitPartTransform, refreshVisuals],
+    [commitGroupTransforms, pushHistory, refreshVisuals],
   )
 
   const deletePartById = useCallback(
     (partId: number) => {
-      circuitRef.current?.removePart(partId)
-      setParts((current) => current.filter((part) => part.id !== partId))
+      const targetIds = selectedIdsRef.current.includes(partId)
+        ? [...selectedIdsRef.current]
+        : [partId]
+      const targetSet = new Set(targetIds)
+
+      pushHistory()
+      for (const id of targetIds) {
+        circuitRef.current?.removePart(id)
+      }
+      setParts((current) => current.filter((part) => !targetSet.has(part.id)))
       wiresRef.current = wiresRef.current.filter(
-        (wire) => wire.a.partId !== partId && wire.b.partId !== partId,
+        (wire) =>
+          (wire.a.partId === undefined || !targetSet.has(wire.a.partId)) &&
+          (wire.b.partId === undefined || !targetSet.has(wire.b.partId)),
       )
       setWires((current) =>
         current.filter(
-          (wire) => wire.a.partId !== partId && wire.b.partId !== partId,
+          (wire) =>
+            (wire.a.partId === undefined || !targetSet.has(wire.a.partId)) &&
+            (wire.b.partId === undefined || !targetSet.has(wire.b.partId)),
         ),
       )
-      if (pendingPinRef.current?.partId === partId) cancelWire()
-      if (selectedRef.current === partId) selectPart(null)
-      else refreshVisuals()
-      setNotice(`Đã xóa linh kiện #${partId} và các dây liên quan`)
+      if (pendingPinRef.current && targetSet.has(pendingPinRef.current.partId)) cancelWire()
+      selectPart(null)
+      setNotice(`Đã xóa ${targetIds.length} linh kiện và các dây liên quan`)
     },
-    [cancelWire, refreshVisuals, selectPart, setParts, setWires],
+    [cancelWire, pushHistory, selectPart, setParts, setWires],
   )
+
+  const duplicateSelectedParts = useCallback(() => {
+    const circuit = circuitRef.current
+    if (!circuit || selectedIdsRef.current.length === 0) return
+
+    pushHistory()
+    const createdParts: PlacedPart[] = []
+    let existingParts = [...partsRef.current]
+    const existingIds = [...circuit.getPartIds()]
+
+    for (const id of selectedIdsRef.current) {
+      const source = existingParts.find((p) => p.id === id)
+      const comp = source ? findCatalogComponent(catalogRef.current, source.type) : undefined
+      if (!source || !comp) continue
+      const t = circuit.getPartTransform(id) ?? resolvePart3DTransform(source)
+      const nextId = getNextBuilderPartId(existingParts, existingIds)
+      existingIds.push(nextId)
+      const nextTransform: Part3DTransform = {
+        ...t,
+        x: Math.min(TABLE_WIDTH / 2 - 1, t.x + 1.5),
+        z: Math.min(TABLE_DEPTH / 2 - 1, t.z + 1.0),
+      }
+      const dup = createBuilderPlacedPart(comp, nextId, nextTransform)
+      circuit.addPart(dup, comp)
+      createdParts.push(dup)
+      existingParts = [...existingParts, dup]
+    }
+
+    if (createdParts.length === 0) return
+    partsRef.current = existingParts
+    setParts(existingParts)
+    const newIds = createdParts.map((p) => p.id)
+    selectedIdsRef.current = newIds
+    setSelectedPartIds(newIds)
+    selectPart(newIds[newIds.length - 1], false)
+    selectedIdsRef.current = newIds
+    setSelectedPartIds(newIds)
+    setNotice(`Đã nhân bản ${createdParts.length} linh kiện`)
+  }, [pushHistory, selectPart, setParts])
+
+  const autoAlignParts = useCallback(() => {
+    const circuit = circuitRef.current
+    if (!circuit || partsRef.current.length === 0) return
+
+    const targetIds =
+      selectedIdsRef.current.length > 1
+        ? selectedIdsRef.current
+        : partsRef.current.map((p) => p.id)
+
+    pushHistory()
+    const cols = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(targetIds.length))))
+    const stepX = 4.6
+    const stepZ = 3.8
+    const rows = Math.ceil(targetIds.length / cols)
+    const startX = -((cols - 1) * stepX) / 2
+    const startZ = -((rows - 1) * stepZ) / 2
+
+    const updates = new Map<number, Part3DTransform>()
+    targetIds.forEach((id, idx) => {
+      const col = idx % cols
+      const row = Math.floor(idx / cols)
+      const current = circuit.getPartTransform(id)
+      const next = normalizePart3DTransform({
+        x: snapBuilderPoint(startX + col * stepX, 0, GRID_STEP, true).x,
+        y: TABLE_Y,
+        z: snapBuilderPoint(0, startZ + row * stepZ, GRID_STEP, true).z,
+        rotationY: current?.rotationY ?? 0,
+      })
+      circuit.updatePartTransform(id, next)
+      updates.set(id, next)
+    })
+
+    commitGroupTransforms(updates)
+    refreshVisuals()
+    setNotice(`Đã tự căn chỉnh ${updates.size} linh kiện theo lưới`)
+  }, [commitGroupTransforms, pushHistory, refreshVisuals])
+
+  const takeSnapshot = useCallback(() => {
+    const renderer = rendererRef.current
+    const scene = sceneRef.current
+    const camera = cameraRef.current
+    if (!renderer || !scene || !camera) return
+    renderer.render(scene, camera)
+    const a = document.createElement('a')
+    a.href = renderer.domElement.toDataURL('image/png')
+    a.download = `${projectName.toLowerCase().replace(/\s+/g, '-')}-3d.png`
+    a.click()
+    setNotice('Đã chụp ảnh thiết kế 3D (.png)')
+  }, [projectName])
+
+  const handleOpenProjectFile = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0]
+      if (!file) return
+      const reader = new FileReader()
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result)) as ProjectBundle
+          if (parsed && Array.isArray(parsed.parts) && Array.isArray(parsed.wires)) {
+            pushHistory()
+            onLoadProjectBundle(parsed)
+            setNotice(`Đã mở dự án: ${parsed.projectName || file.name}`)
+          }
+        } catch {
+          setNotice('File dự án không hợp lệ.')
+        }
+      }
+      reader.readAsText(file)
+      event.target.value = ''
+    },
+    [onLoadProjectBundle, pushHistory],
+  )
+
+  const handleExportProjectJson = useCallback(() => {
+    onSaveProject()
+    const bundle: ProjectBundle = {
+      version: '2.0.0',
+      projectName,
+      savedAt: new Date().toISOString(),
+      hardwareProfile: sim.hardwareProfile,
+      parts: partsRef.current,
+      wires: wiresRef.current,
+      code: localStorage.getItem('pduav-code') || '',
+      zones: sim.zones,
+      lampCount: sim.lampCount,
+      customComponents: catalogRef.current.filter((c) => c.isCustom),
+    }
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${projectName.toLowerCase().replace(/\s+/g, '-')}.pduav.json`
+    a.click()
+    URL.revokeObjectURL(url)
+    setNotice('Đã lưu dự án cục bộ và tải file .pduav.json')
+  }, [onSaveProject, projectName, sim.hardwareProfile, sim.lampCount, sim.zones])
 
   const addPartFromCatalog = useCallback(
     (component: HardwareComponent, transform: Part3DTransform) => {
@@ -670,6 +1097,7 @@ export function CircuitBuilder3D({
         setNotice(`Không thể thêm ${component.name}: thiếu dữ liệu model/catalog.`)
         return
       }
+      pushHistory()
       partsRef.current = [...partsRef.current, part]
       selectPart(id)
       setParts((current) => [...current, part])
@@ -680,7 +1108,7 @@ export function CircuitBuilder3D({
           : `Đã thêm ${component.name} (#${id})`,
       )
     },
-    [selectPart, setParts],
+    [pushHistory, selectPart, setParts],
   )
 
   const addPartAtFreeSpot = useCallback(
@@ -837,7 +1265,7 @@ export function CircuitBuilder3D({
 
     let renderer: THREE.WebGLRenderer
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false })
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
     } catch (error) {
       container.innerHTML = `<div class="missing-photo-box">${error instanceof Error ? error.message : 'Không thể khởi tạo WebGL context.'}</div>`
       return
@@ -1087,6 +1515,23 @@ export function CircuitBuilder3D({
       const partId = selectedRef.current
       const wireId = selectedWireRef.current
 
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+        event.preventDefault()
+        redo()
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
+        event.preventDefault()
+        duplicateSelectedParts()
+        return
+      }
+
       if (event.key === 'Escape') {
         if (pendingPinRef.current) {
           event.preventDefault()
@@ -1123,9 +1568,12 @@ export function CircuitBuilder3D({
     cancelWire,
     deletePartById,
     deleteWireById,
+    duplicateSelectedParts,
+    redo,
     rotatePartBy,
     selectPart,
     selectWire,
+    undo,
   ])
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1180,15 +1628,33 @@ export function CircuitBuilder3D({
         })
         interaction.keepSelection = true
       } else if (hit?.kind === 'part') {
-        selectPart(hit.partId)
+        const additive = event.ctrlKey || event.metaKey
+        const alreadyInGroup = selectedIdsRef.current.includes(hit.partId)
+        if (additive) {
+          selectPart(hit.partId, true)
+        } else if (!alreadyInGroup || toolRef.current !== 'move') {
+          selectPart(hit.partId, false)
+        }
+
         const transform = circuitRef.current?.getPartTransform(hit.partId)
-        if (transform && toolRef.current === 'move') {
+        if (transform && (toolRef.current === 'move' || (!additive && toolRef.current === 'select'))) {
           const tablePoint = pointerToTable(event.clientX, event.clientY)
-          if (tablePoint) {
+          if (tablePoint && toolRef.current === 'move') {
+            const activeIds = selectedIdsRef.current.includes(hit.partId)
+              ? selectedIdsRef.current
+              : [hit.partId]
+            const groupStarts = new Map<number, { x: number; z: number }>()
+            for (const gid of activeIds) {
+              const gt = circuitRef.current?.getPartTransform(gid)
+              if (gt) groupStarts.set(gid, { x: gt.x, z: gt.z })
+            }
             interaction.mode = 'part'
             interaction.partId = hit.partId
             interaction.grabOffsetX = transform.x - tablePoint.x
             interaction.grabOffsetZ = transform.z - tablePoint.z
+            interaction.dragOriginX = transform.x
+            interaction.dragOriginZ = transform.z
+            interaction.groupStartPositions = groupStarts
             interaction.pointerId = event.pointerId
             capturePointer(event.currentTarget, event.pointerId)
             return
@@ -1203,7 +1669,6 @@ export function CircuitBuilder3D({
           capturePointer(event.currentTarget, event.pointerId)
           return
         }
-        // select tool: click only selects, dragging empty space still orbits
         return
       }
     }
@@ -1247,9 +1712,20 @@ export function CircuitBuilder3D({
           const rawX = tablePoint.x + interaction.grabOffsetX
           const rawZ = tablePoint.z + interaction.grabOffsetZ
           const snapped = snapBuilderPoint(rawX, rawZ, GRID_STEP, snapRef.current)
-          const x = Math.min(TABLE_WIDTH / 2 - 1, Math.max(-TABLE_WIDTH / 2 + 1, snapped.x))
-          const z = Math.min(TABLE_DEPTH / 2 - 1, Math.max(-TABLE_DEPTH / 2 + 1, snapped.z))
-          circuit.updatePartTransform(interaction.partId, { x, z })
+          const clampedX = Math.min(TABLE_WIDTH / 2 - 1, Math.max(-TABLE_WIDTH / 2 + 1, snapped.x))
+          const clampedZ = Math.min(TABLE_DEPTH / 2 - 1, Math.max(-TABLE_DEPTH / 2 + 1, snapped.z))
+          const dxGroup = clampedX - (interaction.dragOriginX ?? clampedX)
+          const dzGroup = clampedZ - (interaction.dragOriginZ ?? clampedZ)
+
+          if (interaction.groupStartPositions && interaction.groupStartPositions.size > 1) {
+            for (const [gid, startPos] of interaction.groupStartPositions.entries()) {
+              const gx = Math.min(TABLE_WIDTH / 2 - 1, Math.max(-TABLE_WIDTH / 2 + 1, startPos.x + dxGroup))
+              const gz = Math.min(TABLE_DEPTH / 2 - 1, Math.max(-TABLE_DEPTH / 2 + 1, startPos.z + dzGroup))
+              circuit.updatePartTransform(gid, { x: gx, z: gz })
+            }
+          } else {
+            circuit.updatePartTransform(interaction.partId, { x: clampedX, z: clampedZ })
+          }
           refreshVisuals()
         }
       } else if (interaction.mode === 'rotate') {
@@ -1274,11 +1750,23 @@ export function CircuitBuilder3D({
     if (
       circuit &&
       interaction.partId !== undefined &&
-      (interaction.mode === 'part' || interaction.mode === 'rotate')
+      (interaction.mode === 'part' || interaction.mode === 'rotate') &&
+      interaction.moved
     ) {
-      const transform = circuit.getPartTransform(interaction.partId)
-      if (transform) commitPartTransform(interaction.partId, transform)
+      pushHistory()
+      if (interaction.groupStartPositions && interaction.groupStartPositions.size > 1) {
+        const updates = new Map<number, Part3DTransform>()
+        for (const gid of interaction.groupStartPositions.keys()) {
+          const t = circuit.getPartTransform(gid)
+          if (t) updates.set(gid, t)
+        }
+        commitGroupTransforms(updates)
+      } else {
+        const transform = circuit.getPartTransform(interaction.partId)
+        if (transform) commitPartTransform(interaction.partId, transform)
+      }
     }
+    interaction.groupStartPositions = undefined
 
     if (
       interaction.mode === 'orbit' &&
@@ -1348,22 +1836,60 @@ export function CircuitBuilder3D({
     [normalizedQuery],
   )
 
+  const builderCatalog = useMemo(
+    () => catalog.filter((component) => Boolean(getReferenceImage(component))),
+    [catalog],
+  )
+
+  const availableCategories = useMemo(() => {
+    const present = new Set(builderCatalog.map((component) => mapComponentToBuilderCategory(component)))
+    return BUILDER_CATEGORIES.filter((cat) => present.has(cat))
+  }, [builderCatalog])
+
   const visibleComponents = useMemo(
-    () => catalog.filter(matchesQuery),
-    [catalog, matchesQuery],
+    () =>
+      builderCatalog.filter((component) => {
+        if (!matchesQuery(component)) return false
+        if (categoryFilter !== 'ALL' && mapComponentToBuilderCategory(component) !== categoryFilter) {
+          return false
+        }
+        return true
+      }),
+    [builderCatalog, categoryFilter, matchesQuery],
   )
 
   const componentGroups = useMemo(() => {
     const groups = new Map<string, HardwareComponent[]>()
-    for (const component of visibleComponents) {
-      const list = groups.get(component.category) ?? []
-      list.push(component)
-      groups.set(component.category, list)
+    for (const cat of BUILDER_CATEGORIES) {
+      groups.set(cat, [])
     }
-    return Array.from(groups.entries())
+    for (const component of visibleComponents) {
+      const cat = mapComponentToBuilderCategory(component)
+      const list = groups.get(cat) ?? []
+      list.push(component)
+      groups.set(cat, list)
+    }
+    return Array.from(groups.entries()).filter(([, list]) => list.length > 0)
   }, [visibleComponents])
 
   const selectedPart = parts.find((part) => part.id === selectedPartId) ?? null
+  const selectedPartConnections = useMemo(() => {
+    if (selectedPartId === null) return []
+    return wires
+      .filter((w) => w.a.partId === selectedPartId || w.b.partId === selectedPartId)
+      .map((w) => {
+        const isA = w.a.partId === selectedPartId
+        const localEnd = isA ? w.a : w.b
+        const peerEnd = isA ? w.b : w.a
+        const peerPart = parts.find((p) => p.id === peerEnd.partId)
+        return {
+          wire: w,
+          localPin: localEnd.pinLabel ?? localEnd.pinId ?? '?',
+          peerLabel: `${peerPart?.name ?? `#${peerEnd.partId ?? '?'}`}.${peerEnd.pinLabel ?? peerEnd.pinId ?? '?'}`,
+        }
+      })
+  }, [parts, selectedPartId, wires])
+
   const selectedComponent = selectedPart
     ? findCatalogComponent(catalog, selectedPart.type)
     : null
@@ -1384,97 +1910,152 @@ export function CircuitBuilder3D({
 
   return (
     <div className="workspace-scroll cb3d-root">
-      <div className="view-header-bar">
-        <div>
-          <div className="title-with-badge">
-            <h2>Circuit Builder 3D · Bố trí & đấu dây</h2>
-            <span className="warn-badge">REFERENCE-BASED MODEL · NOT VERIFIED CAD</span>
-          </div>
-          <p className="view-subtitle">
-            Thêm linh kiện, chọn / di chuyển / xoay, rồi dùng chế độ Nối dây để click hai pin anchor.
-            Dây được lưu vào state mạch và đồng bộ với Circuit Workspace 2D.
-          </p>
-        </div>
-        <div className="control-cluster">
-          <span className="cb3d-stat">
-            <Box size={13} /> {parts.length} linh kiện
-          </span>
-          <span className="cb3d-stat">
-            <Cable size={13} /> {wires.length} dây
-          </span>
-          <span className="cb3d-stat">
-            <Crosshair size={13} /> {catalog.length} linh kiện trong catalog
-          </span>
-        </div>
-      </div>
-
+      {/* Top Engineering Command Bar */}
       <div className="cb3d-toolbar eng-panel">
-        <div className="segmented-control">
+        <div className="segmented-control" role="group" aria-label="Dự án">
+          <button
+            onClick={() => {
+              pushHistory()
+              onNewProject()
+              selectPart(null)
+              setNotice('Đã tạo bàn thiết kế trống mới')
+            }}
+            title="Dự án mới (bàn trống)"
+            aria-label="Dự án mới"
+          >
+            <FilePlus2 size={14} />
+          </button>
+          <label className="cb3d-seg-file" title="Mở file dự án .pduav.json" aria-label="Mở dự án">
+            <FolderOpen size={14} />
+            <input type="file" accept=".json" onChange={handleOpenProjectFile} hidden />
+          </label>
+          <button
+            onClick={handleExportProjectJson}
+            title="Lưu cục bộ & xuất file .pduav.json"
+            aria-label="Lưu dự án"
+          >
+            <Save size={14} />
+          </button>
+          <button
+            onClick={() => setShowAutoDesign(true)}
+            title="AI phân tích yêu cầu tiếng Việt, ánh xạ chân và tự động đấu dây"
+          >
+            <Sparkles size={13} /> AI
+          </button>
+          <button
+            onClick={() => {
+              pushHistory()
+              onLoadPreset()
+              setNotice('Đã tải mạch mẫu Vườn Hoa Cúc')
+            }}
+            title="Tải mạch mẫu Vườn Hoa Cúc"
+          >
+            <Layers size={13} /> Mẫu
+          </button>
+        </div>
+
+        <div className="segmented-control" role="group" aria-label="Lịch sử">
+          <button onClick={undo} disabled={!canUndo} title="Hoàn tác (Ctrl+Z)" aria-label="Undo">
+            <Undo2 size={14} />
+          </button>
+          <button onClick={redo} disabled={!canRedo} title="Làm lại (Ctrl+Y)" aria-label="Redo">
+            <Redo2 size={14} />
+          </button>
+        </div>
+
+        <div className="segmented-control" role="group" aria-label="Công cụ">
           <button
             className={tool === 'select' ? 'active' : ''}
             onClick={() => setTool('select')}
-            title="Chọn linh kiện; kéo vùng trống để xoay camera"
+            title="Chọn linh kiện (Ctrl+Click chọn nhiều)"
           >
-            <MousePointer2 size={14} /> Chọn
+            <MousePointer2 size={13} /> Chọn
           </button>
           <button
             className={tool === 'move' ? 'active' : ''}
             onClick={() => setTool('move')}
-            title="Kéo linh kiện trên mặt bàn"
+            title="Di chuyển linh kiện hoặc nhóm"
           >
-            <Move3D size={14} /> Di chuyển
+            <Move3D size={13} /> Di chuyển
           </button>
           <button
             className={tool === 'rotate' ? 'active' : ''}
             onClick={() => setTool('rotate')}
-            title="Kéo ngang để xoay linh kiện"
+            title="Xoay linh kiện"
           >
-            <RotateCw size={14} /> Xoay
+            <RotateCw size={13} /> Xoay
           </button>
           <button
             className={tool === 'wire' ? 'active' : ''}
             onClick={() => setTool('wire')}
-            title="Click pin thứ nhất, sau đó click pin thứ hai để nối dây"
+            title="Đấu dây pin-to-pin"
           >
-            <Cable size={14} /> Nối dây
+            <Cable size={13} /> Đấu dây
           </button>
         </div>
 
-        <div className="segmented-control">
+        <div className="segmented-control" role="group" aria-label="Chỉnh sửa">
           <button
             onClick={() => selectedPartId !== null && rotatePartBy(selectedPartId, -ROTATE_STEP)}
             disabled={selectedPartId === null}
             title="Xoay trái 45°"
+            aria-label="Xoay trái 45 độ"
           >
-            <RotateCcw size={14} /> -45°
+            <RotateCcw size={13} />
           </button>
           <button
             onClick={() => selectedPartId !== null && rotatePartBy(selectedPartId, ROTATE_STEP)}
             disabled={selectedPartId === null}
-            title="Xoay phải 45° (phím R)"
+            title="Xoay phải 45° (R)"
+            aria-label="Xoay phải 45 độ"
           >
-            <RotateCw size={14} /> +45°
+            <RotateCw size={13} />
+          </button>
+          <button
+            onClick={duplicateSelectedParts}
+            disabled={selectedPartIds.length === 0}
+            title="Nhân bản (Ctrl+D)"
+            aria-label="Nhân bản"
+          >
+            <Copy size={13} />
+          </button>
+          <button
+            onClick={autoAlignParts}
+            disabled={parts.length === 0}
+            title="Tự căn chỉnh linh kiện theo lưới"
+            aria-label="Căn chỉnh"
+          >
+            <AlignHorizontalJustifyCenter size={13} />
+          </button>
+          <button
+            onClick={() => {
+              if (selectedWireId !== null) deleteWireById(selectedWireId)
+              else if (selectedPartId !== null) deletePartById(selectedPartId)
+            }}
+            disabled={selectedPartId === null && selectedWireId === null}
+            title="Xóa đối tượng đang chọn (Delete)"
+            aria-label="Xóa"
+          >
+            <Trash2 size={13} />
           </button>
         </div>
 
-        <button
-          className="btn-secondary"
-          onClick={() => selectedPartId !== null && deletePartById(selectedPartId)}
-          disabled={selectedPartId === null}
-        >
-          <Trash2 size={14} /> Xóa
-        </button>
-        <button className="btn-secondary" onClick={resetCamera}>
-          <Camera size={14} /> Reset camera
-        </button>
+        <div className="segmented-control" role="group" aria-label="Camera">
+          <button onClick={takeSnapshot} title="Chụp ảnh 3D (.png)" aria-label="Chụp ảnh">
+            <Camera size={13} />
+          </button>
+          <button onClick={resetCamera} title="Đặt lại góc camera mặc định">
+            Reset
+          </button>
+        </div>
 
-        <label className="cb3d-check" title="Snap vị trí theo lưới 0.5 unit">
+        <label className="cb3d-check" title="Snap theo lưới 0.5 unit">
           <input
             type="checkbox"
             checked={snapEnabled}
             onChange={(event) => setSnapEnabled(event.target.checked)}
           />
-          <Grid3X3 size={13} /> Snap grid
+          <Grid3X3 size={13} /> Snap
         </label>
         <label className="cb3d-check" title="Hiện pin anchor của mọi linh kiện">
           <input
@@ -1482,8 +2063,38 @@ export function CircuitBuilder3D({
             checked={showAllPins}
             onChange={(event) => setShowAllPins(event.target.checked)}
           />
-          <Eye size={13} /> Hiện tất cả chân
+          <Eye size={13} /> Chân
         </label>
+
+        <div className="cb3d-toolbar-stats">
+          {selectedPartIds.length > 1 && (
+            <span className="cb3d-stat" title="Số linh kiện trong nhóm đang chọn">
+              <Crosshair size={12} /> {selectedPartIds.length}
+            </span>
+          )}
+          <button
+            className={sim.running ? 'btn-warn' : 'btn-primary'}
+            onClick={onToggleRun}
+            title="Chạy hoặc tạm dừng mô phỏng"
+          >
+            {sim.running ? <Pause size={13} /> : <Play size={13} />}
+            {sim.running ? 'Dừng' : 'Chạy'}
+          </button>
+          <button
+            className={showErcDrawer || ercErrorCount > 0 ? 'btn-warn' : 'btn-secondary'}
+            onClick={() => setShowErcDrawer((v) => !v)}
+            title={`Kiểm tra ERC (${ercErrorCount} lỗi, ${ercWarnCount} cảnh báo)`}
+          >
+            <ShieldCheck size={13} /> ERC{ercErrorCount > 0 ? ` (${ercErrorCount})` : ''}
+          </button>
+          <button
+            className="btn-secondary"
+            onClick={onGenerateCodeFromCircuit}
+            title="Sinh code ESP32 từ sơ đồ mạch hiện tại"
+          >
+            <Code2 size={13} /> Code
+          </button>
+        </div>
       </div>
 
       {(tool === 'wire' || selectedWire !== null) && (
@@ -1505,6 +2116,44 @@ export function CircuitBuilder3D({
               />
             ))}
           </div>
+
+          <div className="segmented-control" role="group" aria-label="Đường đi dây 3D">
+            <button
+              type="button"
+              className={wireStyle === 'curve3d' ? 'active' : ''}
+              onClick={() => changeWireStyle('curve3d')}
+            >
+              Cong 3D
+            </button>
+            <button
+              type="button"
+              className={wireStyle === 'orthogonal3d' ? 'active' : ''}
+              onClick={() => changeWireStyle('orthogonal3d')}
+            >
+              Vuông góc 90°
+            </button>
+            <button
+              type="button"
+              className={wireStyle === 'flat3d' ? 'active' : ''}
+              onClick={() => changeWireStyle('flat3d')}
+            >
+              Thấp
+            </button>
+          </div>
+
+          <label className="cb3d-check">
+            Độ cao dây:
+            <input
+              type="range"
+              min={0.2}
+              max={2.4}
+              step={0.1}
+              value={wireArchHeight}
+              onChange={(event) => changeWireArchHeight(Number(event.target.value))}
+              style={{ width: 80 }}
+            />
+            <span className="mono">{wireArchHeight.toFixed(1)}</span>
+          </label>
 
           {pendingPin && (
             <div className="cb3d-wire-status pending">
@@ -1539,83 +2188,111 @@ export function CircuitBuilder3D({
           )}
 
           {!pendingPin && !selectedWire && (
-            <span className="cb3d-muted">
-              Click pin thứ nhất, rồi click pin thứ hai. ESC để hủy; click dây để chọn.
-            </span>
+            <span className="cb3d-muted">Chọn 2 chân để nối · ESC hủy</span>
           )}
         </div>
       )}
 
-      <div className="cb3d-layout">
-        <aside className="cb3d-panel eng-panel">
+      <div
+        className={`cb3d-layout${leftCollapsed ? ' left-collapsed' : ''}${rightCollapsed ? ' right-collapsed' : ''}`}
+      >
+        <aside className={`cb3d-panel eng-panel${leftCollapsed ? ' collapsed' : ''}`}>
           <div className="cb3d-panel-head">
-            <h3>Thư viện linh kiện</h3>
-            <span className="cb3d-muted">{catalog.length} mục</span>
-          </div>
-          <label className="cb3d-search">
-            <Search size={14} />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Tìm tên, type, mã linh kiện..."
-              aria-label="Tìm linh kiện trong thư viện 3D"
-            />
-          </label>
-          <p className="cb3d-muted cb3d-hint">Nhấp để thêm · Kéo vào bàn để đặt đúng vị trí</p>
-
-          <div className="cb3d-library-list">
-            {componentGroups.map(([category, components]) => (
-              <section key={category} className="cb3d-group">
-                <h4>{category}</h4>
-                {components.map((component) => {
-                  const image = getReferenceImage(component)
-                  const placeholder = isPlaceholderModel(component.type)
-                  return (
-                    <button
-                      key={component.type}
-                      type="button"
-                      className={`cb3d-part-item${placeholder ? ' cb3d-part-placeholder' : ''}`}
-                      draggable
-                      onDragStart={(event) => handlePaletteDragStart(event, component)}
-                      onDragEnd={removeGhost}
-                      onClick={() => addPartAtFreeSpot(component)}
-                      title={
-                        placeholder
-                          ? 'Chưa có model 3D chuyên biệt; sẽ thêm bằng placeholder tham chiếu'
-                          : 'Nhấp để thêm hoặc kéo vào bàn 3D'
-                      }
-                    >
-                      <span className="cb3d-part-thumb">
-                        {image ? (
-                          <img
-                            src={image}
-                            alt=""
-                            onError={(event) => {
-                              event.currentTarget.style.display = 'none'
-                            }}
-                          />
-                        ) : (
-                          <Box size={18} />
-                        )}
-                      </span>
-                      <span className="cb3d-part-main">
-                        <strong>{component.name}</strong>
-                        <span className="mono">{component.type}</span>
-                        <small>
-                          {component.model} · {component.pins.length} chân
-                          {placeholder ? ' · placeholder 3D' : ''}
-                        </small>
-                      </span>
-                    </button>
-                  )
-                })}
-              </section>
-            ))}
-
-            {componentGroups.length === 0 && (
-              <p className="cb3d-muted">Không tìm thấy linh kiện phù hợp.</p>
+            {!leftCollapsed && (
+              <>
+                <h3>Thư viện</h3>
+                <span className="cb3d-muted">{catalog.length}</span>
+              </>
             )}
+            <button
+              type="button"
+              className="collapse-btn"
+              onClick={() => setLeftCollapsed((v) => !v)}
+              title={leftCollapsed ? 'Mở thư viện linh kiện' : 'Thu gọn thư viện linh kiện'}
+            >
+              {leftCollapsed ? '›' : '‹'}
+            </button>
           </div>
+          {!leftCollapsed && (
+            <>
+              <label className="cb3d-search">
+                <Search size={14} />
+                <input
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Tìm linh kiện / mã..."
+                  aria-label="Tìm linh kiện trong thư viện 3D"
+                />
+              </label>
+              <select
+                className="cb3d-cat-select"
+                value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value)}
+                aria-label="Lọc theo nhóm linh kiện"
+              >
+                <option value="ALL">Tất cả ({availableCategories.length} nhóm)</option>
+                {availableCategories.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </select>
+
+              <div className="cb3d-library-list">
+                {componentGroups.map(([category, components]) => (
+                  <section key={category} className="cb3d-group">
+                    <h4>{category}</h4>
+                    {components.map((component) => {
+                      const image = getReferenceImage(component)
+                      const placeholder = isPlaceholderModel(component.type)
+                      return (
+                        <button
+                          key={component.type}
+                          type="button"
+                          className={`cb3d-part-item${placeholder ? ' cb3d-part-placeholder' : ''}`}
+                          draggable
+                          onDragStart={(event) => handlePaletteDragStart(event, component)}
+                          onDragEnd={removeGhost}
+                          onClick={() => addPartAtFreeSpot(component)}
+                          title={
+                            placeholder
+                              ? 'Chưa có model 3D chuyên biệt; sẽ thêm bằng placeholder tham chiếu'
+                              : 'Nhấp để thêm hoặc kéo vào bàn 3D'
+                          }
+                        >
+                          <span className="cb3d-part-thumb">
+                            {image ? (
+                              <img
+                                src={image}
+                                alt=""
+                                onError={(event) => {
+                                  event.currentTarget.style.display = 'none'
+                                }}
+                              />
+                            ) : (
+                              <Box size={18} />
+                            )}
+                          </span>
+                          <span className="cb3d-part-main">
+                            <strong>{component.name}</strong>
+                            <span className="mono">{component.type}</span>
+                            <small>
+                              {component.model} · {component.pins.length} chân
+                              {placeholder ? ' · placeholder' : ''}
+                            </small>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </section>
+                ))}
+
+                {componentGroups.length === 0 && (
+                  <p className="cb3d-muted">Không tìm thấy linh kiện phù hợp.</p>
+                )}
+              </div>
+            </>
+          )}
         </aside>
 
         <div
@@ -1634,7 +2311,6 @@ export function CircuitBuilder3D({
             }
           }}
         >
-          <div className="cb3d-viewport-tag mono">THIẾT KẾ BÀN 3D · 20 × 14 UNIT</div>
           {hoveredPin && (
             <div
               className="cb3d-pin-tooltip"
@@ -1649,36 +2325,104 @@ export function CircuitBuilder3D({
               </span>
             </div>
           )}
-          {tool !== 'wire' && !selectedPart && (
+          {parts.length === 0 && (
             <div className="cb3d-empty-hint">
-              Kéo linh kiện từ thư viện vào đây hoặc nhấp để thêm tự động
-            </div>
-          )}
-          {tool === 'wire' && !pendingPin && (
-            <div className="cb3d-empty-hint">
-              Click vào pin thứ nhất · kéo vùng trống để xoay camera
+              Kéo hoặc nhấp linh kiện từ thư viện bên trái để bắt đầu
             </div>
           )}
         </div>
 
-        <aside className="cb3d-panel eng-panel">
+        <aside className={`cb3d-panel eng-panel${rightCollapsed ? ' collapsed' : ''}`}>
           <div className="cb3d-panel-head">
-            <h3>Thông tin linh kiện & dây</h3>
-            {selectedPartId !== null && (
-              <span className="cb3d-muted">#{selectedPartId}</span>
-            )}
-            {selectedWireId !== null && (
-              <span className="cb3d-muted">Dây #{selectedWireId}</span>
+            <button
+              type="button"
+              className="collapse-btn"
+              onClick={() => setRightCollapsed((v) => !v)}
+              title={rightCollapsed ? 'Mở bảng thông tin & ERC' : 'Thu gọn bảng thông tin & ERC'}
+            >
+              {rightCollapsed ? '‹' : '›'}
+            </button>
+            {!rightCollapsed && (
+              <>
+                <h3>Thuộc tính & ERC</h3>
+                {selectedPartId !== null && (
+                  <span className="cb3d-muted">#{selectedPartId}</span>
+                )}
+                {selectedWireId !== null && (
+                  <span className="cb3d-muted">Dây #{selectedWireId}</span>
+                )}
+              </>
             )}
           </div>
+
+          {!rightCollapsed && (
+            <>
+              {(showErcDrawer || ercErrorCount > 0) && (
+            <div className="cb3d-erc-section">
+              <div className="cb3d-erc-head">
+                <strong>
+                  <ShieldCheck size={13} /> Kiểm tra mạch ERC
+                </strong>
+                <span className="cb3d-muted">
+                  {ercErrorCount} lỗi · {ercWarnCount} cảnh báo
+                </span>
+              </div>
+              {ercIssues.length === 0 ? (
+                <div className="cb3d-erc-ok">
+                  <CheckCircle2 size={14} />
+                  <span>
+                    {parts.length === 0
+                      ? 'Bàn thiết kế đang trống. Thêm linh kiện để kiểm tra ERC.'
+                      : 'Không phát hiện lỗi ERC trên mạch hiện tại.'}
+                  </span>
+                </div>
+              ) : (
+                <div className="cb3d-erc-list">
+                  {ercIssues.slice(0, 12).map((issue) => (
+                    <button
+                      key={issue.id}
+                      type="button"
+                      className={`cb3d-erc-item sev-${issue.severity}`}
+                      onClick={() => {
+                        if (issue.wireId !== undefined) {
+                          selectWire(issue.wireId)
+                        } else if (issue.partId !== undefined) {
+                          selectPart(issue.partId)
+                        }
+                      }}
+                      title={issue.cause}
+                    >
+                      <span className="cb3d-erc-icon">
+                        {issue.severity === 'error' ? (
+                          <AlertCircle size={13} />
+                        ) : issue.severity === 'warning' ? (
+                          <AlertTriangle size={13} />
+                        ) : (
+                          <Info size={13} />
+                        )}
+                      </span>
+                      <span className="cb3d-erc-body">
+                        <strong>
+                          {issue.ruleId} · {issue.title}
+                        </strong>
+                        <small>{issue.detail}</small>
+                      </span>
+                    </button>
+                  ))}
+                  {ercIssues.length > 12 && (
+                    <span className="cb3d-muted">
+                      Còn {ercIssues.length - 12} mục ERC khác (xem chi tiết ở tab Mạch 2D / Báo cáo).
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {selectedWire && (
             <div className="cb3d-wire-card">
               <div className="cb3d-wire-card-title">
                 <Cable size={14} /> Dây #{selectedWire.id}
-                <span className="cb3d-muted">
-                  {selectedWire.status === 'connected' ? 'đã kết nối' : 'kết nối'}
-                </span>
               </div>
               <div className="cb3d-kv">
                 <span>Đầu A</span>
@@ -1690,6 +2434,12 @@ export function CircuitBuilder3D({
                 <span>Đầu B</span>
                 <strong>
                   #{selectedWire.b.partId} · {selectedWire.b.pinLabel ?? selectedWire.b.pinId}
+                </strong>
+              </div>
+              <div className="cb3d-kv">
+                <span>Kiểu / Độ cao</span>
+                <strong className="mono">
+                  {selectedWire.style ?? wireStyle} · {formatNumber(selectedWire.archHeight ?? wireArchHeight)}u
                 </strong>
               </div>
               <div className="cb3d-wire-card-colors">
@@ -1717,14 +2467,9 @@ export function CircuitBuilder3D({
 
           {!selectedPart || !selectedComponent || !selectedTransform ? (
             <div className="cb3d-inspector-empty">
-              <Info size={22} />
-              <p>{selectedWire ? 'Đang chọn dây.' : 'Chưa chọn linh kiện.'}</p>
-              <p className="cb3d-muted">
-                {selectedWire
-                  ? 'Đổi màu bằng bảng swatch hoặc nhấn Delete để xóa dây.'
-                  : 'Nhấp vào một linh kiện trên bàn 3D để xem thông tin, vị trí, góc xoay và pin anchor.'}
-              </p>
-              <p className="cb3d-muted">{notice}</p>
+              <Info size={18} />
+              <p>{selectedWire ? 'Đang chọn dây.' : 'Chọn linh kiện trên bàn 3D.'}</p>
+              {notice && <p className="cb3d-muted">{notice}</p>}
             </div>
           ) : (
             <div className="cb3d-inspector">
@@ -1752,7 +2497,7 @@ export function CircuitBuilder3D({
               </div>
               <div className="cb3d-kv">
                 <span>Nhóm</span>
-                <strong>{selectedComponent.category}</strong>
+                <strong>{mapComponentToBuilderCategory(selectedComponent)}</strong>
               </div>
               <div className="cb3d-kv">
                 <span>Chân catalog</span>
@@ -1760,10 +2505,50 @@ export function CircuitBuilder3D({
               </div>
 
               <div className="cb3d-transform-grid mono">
-                <span>X {formatNumber(selectedTransform.x)}</span>
-                <span>Y {formatNumber(selectedTransform.y)}</span>
-                <span>Z {formatNumber(selectedTransform.z)}</span>
-                <span>Ry {formatNumber(selectedTransform.rotationY ?? 0)}°</span>
+                <label>
+                  <span>X</span>
+                  <input
+                    type="number"
+                    step={0.25}
+                    value={Number(selectedTransform.x.toFixed(2))}
+                    onChange={(event) =>
+                      updateSelectedTransformField('x', Number(event.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  <span>Y</span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={Number(selectedTransform.y.toFixed(2))}
+                    onChange={(event) =>
+                      updateSelectedTransformField('y', Number(event.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  <span>Z</span>
+                  <input
+                    type="number"
+                    step={0.25}
+                    value={Number(selectedTransform.z.toFixed(2))}
+                    onChange={(event) =>
+                      updateSelectedTransformField('z', Number(event.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  <span>Ry°</span>
+                  <input
+                    type="number"
+                    step={15}
+                    value={Number((selectedTransform.rotationY ?? 0).toFixed(0))}
+                    onChange={(event) =>
+                      updateSelectedTransformField('rotationY', Number(event.target.value))
+                    }
+                  />
+                </label>
               </div>
 
               <div className="cb3d-inspector-actions">
@@ -1773,10 +2558,56 @@ export function CircuitBuilder3D({
                 <button onClick={() => rotatePartBy(selectedPart.id, ROTATE_STEP)}>
                   <RotateCw size={13} /> +45°
                 </button>
+                <button onClick={duplicateSelectedParts} title="Nhân bản linh kiện (Ctrl+D)">
+                  <Copy size={13} /> Nhân bản
+                </button>
                 <button className="cb3d-danger" onClick={() => deletePartById(selectedPart.id)}>
                   <Trash2 size={13} /> Xóa
                 </button>
               </div>
+
+              <div className="cb3d-pin-head">
+                <strong>Kết nối dây hiện tại</strong>
+                <span className="cb3d-muted">{selectedPartConnections.length} dây</span>
+              </div>
+              {selectedPartConnections.length === 0 ? (
+                <p className="cb3d-muted cb3d-conn-empty">
+                  Chưa có dây nối tới linh kiện này. Chọn công cụ Nối dây để đấu chân.
+                </p>
+              ) : (
+                <div className="cb3d-conn-list">
+                  {selectedPartConnections.map(({ wire, localPin, peerLabel }) => (
+                    <div
+                      key={wire.id}
+                      className={`cb3d-conn-row ${selectedWireId === wire.id ? 'active' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="cb3d-conn-select"
+                        onClick={() => selectWire(wire.id)}
+                        title="Chọn dây này trên bàn 3D"
+                      >
+                        <span
+                          className="cb3d-pin-dot"
+                          style={{ background: wire.color ?? DEFAULT_BUILDER_WIRE_COLOR }}
+                        />
+                        <span className="mono">{localPin}</span>
+                        <span>→</span>
+                        <span className="cb3d-conn-peer">{peerLabel}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cb3d-conn-del"
+                        onClick={() => deleteWireById(wire.id)}
+                        title="Xóa dây"
+                        aria-label={`Xóa dây #${wire.id}`}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="cb3d-pin-head">
                 <strong>Pin anchor 3D</strong>
@@ -1810,16 +2641,28 @@ export function CircuitBuilder3D({
               {selectedModelInfo && (
                 <div className="cb3d-model-note">
                   <AlertTriangle size={13} />
-                  <span>
-                    {selectedModelInfo.notes[0]} Tọa độ chân là vị trí tham chiếu, không phải CAD
-                    chính xác.
-                  </span>
+                  <span>{selectedModelInfo.notes[0]}</span>
                 </div>
               )}
             </div>
           )}
+            </>
+          )}
         </aside>
       </div>
+
+      <AutoCircuitModal
+        open={showAutoDesign}
+        catalog={catalog}
+        onClose={() => setShowAutoDesign(false)}
+        onApplyCircuit={(nextParts, nextWires, summary) => {
+          pushHistory()
+          setParts(nextParts)
+          setWires(nextWires)
+          selectPart(null)
+          setNotice(summary)
+        }}
+      />
     </div>
   )
 }

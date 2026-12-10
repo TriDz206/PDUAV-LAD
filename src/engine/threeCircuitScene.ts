@@ -33,6 +33,7 @@ export interface ConnectPinsOptions {
 export interface BuildWireMeshOptions {
   wireId?: number
   style?: WireDisplayStyle
+  archHeight?: number
   /** Dây preview dùng material trong suốt và không tham gia raycast. */
   preview?: boolean
   /** Dây đang được chọn, tăng nhẹ độ sáng để dễ nhận biết. */
@@ -248,19 +249,48 @@ export class ThreeCircuitScene {
     const lateral = side.multiplyScalar(
       lateralSeed * Math.min(0.9, Math.max(0.2, distance * 0.09)),
     )
-    const rise = Math.min(2.2, 0.45 + distance * 0.17)
+    const style = options.style ?? 'curve3d'
+    const defaultRise = Math.min(2.2, 0.45 + distance * 0.17)
+    const rise =
+      typeof options.archHeight === 'number' && Number.isFinite(options.archHeight)
+        ? Math.min(3.2, Math.max(0.15, options.archHeight))
+        : style === 'flat3d'
+          ? 0.22
+          : defaultRise
 
-    const controlA = start.clone().lerp(end, 0.28)
-    controlA.y += rise
-    controlA.add(lateral)
-    const controlB = start.clone().lerp(end, 0.72)
-    controlB.y += rise
-    controlB.add(lateral)
+    let curve: THREE.Curve<THREE.Vector3>
+    if (style === 'orthogonal3d') {
+      const topY = Math.max(start.y, end.y) + rise
+      const midX = (start.x + end.x) / 2 + lateral.x * 0.6
+      const p1 = new THREE.Vector3(start.x, topY, start.z)
+      const p2 = new THREE.Vector3(midX, topY, start.z)
+      const p3 = new THREE.Vector3(midX, topY, end.z)
+      const p4 = new THREE.Vector3(end.x, topY, end.z)
+      const path = new THREE.CurvePath<THREE.Vector3>()
+      path.add(new THREE.LineCurve3(start, p1))
+      path.add(new THREE.LineCurve3(p1, p2))
+      path.add(new THREE.LineCurve3(p2, p3))
+      path.add(new THREE.LineCurve3(p3, p4))
+      path.add(new THREE.LineCurve3(p4, end))
+      curve = path
+    } else if (style === 'flat3d') {
+      const mid = start.clone().lerp(end, 0.5)
+      mid.y = Math.max(start.y, end.y) + rise
+      mid.add(lateral.multiplyScalar(0.35))
+      curve = new THREE.QuadraticBezierCurve3(start, mid, end)
+    } else {
+      const controlA = start.clone().lerp(end, 0.28)
+      controlA.y += rise
+      controlA.add(lateral)
+      const controlB = start.clone().lerp(end, 0.72)
+      controlB.y += rise
+      controlB.add(lateral)
+      curve = new THREE.CubicBezierCurve3(start, controlA, controlB, end)
+    }
 
-    const curve = new THREE.CubicBezierCurve3(start, controlA, controlB, end)
     const geometry = new THREE.TubeGeometry(
       curve,
-      this.wireSegments,
+      style === 'orthogonal3d' ? 40 : this.wireSegments,
       this.wireRadius * (options.preview ? 0.8 : 1),
       8,
       false,
@@ -397,6 +427,7 @@ export class ThreeCircuitScene {
       const mesh = this.buildWireMesh(a, b, wire.color ?? this.defaultWireColor, {
         wireId: wire.id,
         style: wire.style,
+        archHeight: wire.archHeight,
       })
       mesh.userData.pduavWireId = wire.id
       this.wireMeshes.set(wire.id, mesh)

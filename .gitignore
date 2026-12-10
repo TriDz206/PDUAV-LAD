@@ -33,6 +33,7 @@ dist-ssr
 *.pfx
 secrets/
 credentials/
+firmware/**/wifi_config.h
 
 # Temporary files
 *.swp
@@ -53,3 +54,5 @@ backup/
 *.backup
 *-backup*
 *.backup*
+.aider*
+.agents/

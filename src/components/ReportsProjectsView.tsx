@@ -1,5 +1,6 @@
 import { Download, FileCode, FileSpreadsheet, FileText, FolderOpen, Printer, Save } from 'lucide-react'
 import { runCircuitErc } from '../engine/erc'
+import { normalizeProjectWires } from '../engine/wiring'
 import type {
   HardwareComponent,
   PlacedPart,
@@ -56,7 +57,7 @@ export function ReportsProjectsView({
       savedAt: new Date().toISOString(),
       hardwareProfile: sim.hardwareProfile,
       parts,
-      wires,
+      wires: normalizeProjectWires(catalog, parts, wires),
       code,
       zones: sim.zones,
       lampCount: sim.lampCount,
@@ -141,12 +142,7 @@ export function ReportsProjectsView({
   return (
     <div className="workspace-scroll">
       <div className="view-header-bar no-print">
-        <div>
-          <h2>Quản Lý Dự Án & Xuất Báo Cáo</h2>
-          <p className="view-subtitle">
-            Tạo, lưu, mở toàn bộ dự án (.pduav.json) và xuất code .ino, dữ liệu .csv, báo cáo nghiên cứu (.md / in PDF).
-          </p>
-        </div>
+        <h2>Dự Án & Báo Cáo</h2>
       </div>
 
       <div className="reports-grid no-print">
@@ -194,9 +190,6 @@ export function ReportsProjectsView({
               <FileCode size={14} /> Xuất Code (.ino)
             </button>
           </div>
-          <p className="muted-sub" style={{ marginTop: 10 }}>
-            Để xuất ảnh chụp 3D chất lượng cao (.png), mở mục <strong>Thiết kế 3D</strong> và nhấn <strong>Chụp ảnh 3D</strong>.
-          </p>
         </div>
       </div>
 
@@ -204,10 +197,7 @@ export function ReportsProjectsView({
       <div className="eng-panel printable-report">
         <div className="report-banner">
           <div>
-            <h3>BẢN XEM TRƯỚC BÁO CÁO NGHIÊN CỨU KỸ THUẬT</h3>
-            <p className="muted-sub">
-              Đề tài: {projectName} · Nguồn dữ liệu: SIMULATION & Thực tế ảnh linh kiện
-            </p>
+            <h3>BÁO CÁO NGHIÊN CỨU KỸ THUẬT · {projectName}</h3>
           </div>
           <span className="sim-badge">SIMULATION REPORT</span>
         </div>
